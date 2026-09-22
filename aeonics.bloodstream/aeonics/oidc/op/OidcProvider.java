@@ -6,6 +6,7 @@ import java.security.PublicKey;
 import java.security.spec.RSAPublicKeySpec;
 import java.util.Base64;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
 
@@ -15,6 +16,7 @@ import aeonics.entity.Registry;
 import aeonics.entity.security.Group;
 import aeonics.entity.security.Provider;
 import aeonics.entity.security.User;
+import aeonics.manager.Logger;
 import aeonics.manager.Manager;
 import aeonics.manager.Security;
 import aeonics.manager.Vault;
@@ -24,12 +26,21 @@ import aeonics.template.Parameter;
 import aeonics.template.Relationship;
 import aeonics.template.Template;
 import aeonics.util.Http;
+import aeonics.util.Json;
 import aeonics.util.Tuples.Tuple;
 
 public class OidcProvider extends Provider
 {
 	public static class Type extends Provider.Remote
 	{
+		/**
+		 * The key, in the provider's private data for a user, of the list of subject values bound to that user.
+		 * This is a storage key and not a claim name: it is unrelated to {@link Type#subjectClaim()} and stays
+		 * the same whichever claim the subject was read from, because it is already persisted for every user
+		 * that has ever joined.
+		 */
+		private static final String BOUND_SUBJECTS = "sub";
+
 		private Data urls = null;
 		private Data jwks = null;
 		
@@ -182,6 +193,49 @@ public class OidcProvider extends Provider
 		public String groupClaim() { String c = valueOf("group_claim").asString(); return c.isBlank() ? "groups" : c; }
 
 		/**
+		 * The name of the claim carrying the subject: the value that identifies the user at the provider and is
+		 * bound to a local user id, defaulting to {@code sub}.
+		 *
+		 * <p><b>Caution:</b> changing this on a provider that already has joined users invalidates their
+		 * bindings. The next login falls back to matching on user id and login (see {@link #join(Data, User.Type)})
+		 * and binds the new subject value alongside the old one; a user whose login also changed in the meantime
+		 * ends up as a duplicate account.</p>
+		 * @return the subject claim name
+		 */
+		public String subjectClaim() { String c = valueOf("subject_claim").asString(); return c.isBlank() ? "sub" : c; }
+
+		/**
+		 * The name of the claim used as the login of a user created by this provider, and to match an existing
+		 * local user whose subject is not bound yet, defaulting to {@code email}.
+		 * @return the login claim name
+		 */
+		public String loginClaim() { String c = valueOf("login_claim").asString(); return c.isBlank() ? "email" : c; }
+
+		/**
+		 * The name of the claim used as the friendly name of a user created by this provider, defaulting to
+		 * {@code name}.
+		 * @return the name claim name
+		 */
+		public String nameClaim() { String c = valueOf("name_claim").asString(); return c.isBlank() ? "name" : c; }
+
+		/**
+		 * The mapping of local user attributes to the claims that feed them, keyed by attribute name.
+		 * @return the attribute mapping, possibly empty
+		 */
+		public Data attributeMapping() { Data m = valueOf("attribute_mapping"); return m != null && m.isMap() ? m : Data.map(); }
+
+		/**
+		 * The space-separated scopes requested at the authorization endpoint, defaulting to
+		 * {@code openid email profile}.
+		 *
+		 * <p>A provider only releases the claims covered by the granted scopes, in the id_token as well as from
+		 * the userinfo endpoint, so a mapping that reads a claim outside the standard profile normally needs its
+		 * scope added here. The list must contain {@code openid}, otherwise no id_token is issued at all.</p>
+		 * @return the space-separated scope list
+		 */
+		public String scopes() { String s = valueOf("scopes").asString(); return s.isBlank() ? "openid email profile" : s; }
+
+		/**
 		 * The validity in seconds of the access tokens issued to users of this provider, falling back to
 		 * {@link Common#OP_ACCESS_TOKEN_TTL} when not configured.
 		 * @return the access token time-to-live in seconds
@@ -202,21 +256,67 @@ public class OidcProvider extends Provider
 				url.startsWith(Common.OP_ISSUER_URL) ? Http.trustAll() : null);
 		}
 
+		/**
+		 * Returns the claims describing this login, to be passed to {@link #join(Data, User.Type)} and
+		 * {@link #provision(User.Type, Data)}. Providers are free to serve part of the profile from the userinfo
+		 * endpoint only, so when any claim this provider is configured to read is absent from the id_token, the
+		 * userinfo claims are fetched once and merged <i>underneath</i> it: every key the verified id_token
+		 * carries wins, which keeps {@code iss}, {@code aud} and {@code exp} out of reach of the userinfo
+		 * response. Failing to reach the endpoint degrades to the id_token alone rather than failing the login.
+		 *
+		 * <p>Logins issued by our own OP are never completed from userinfo: the id_token is authoritative.</p>
+		 * @param jwt the verified id_token claims
+		 * @param accessToken the access token returned alongside the id_token
+		 * @return the merged claims, or the id_token claims unchanged
+		 */
+		public Data claims(Data jwt, String accessToken)
+		{
+			if( jwt == null || !jwt.isMap() ) return jwt;
+			if( jwt.asString("iss").equals(Common.OP_ISSUER_URL) ) return jwt;
+
+			Set<String> wanted = new HashSet<>();
+			wanted.add(subjectClaim());
+			wanted.add(loginClaim());
+			if( relations("group_mapping").iterator().hasNext() ) wanted.add(groupClaim());
+			for( Map.Entry<String, Data> a : attributeMapping().entrySet() )
+				wanted.add(a.getValue().asString());
+
+			boolean complete = true;
+			for( String c : wanted )
+				if( !c.isBlank() && jwt.get(c).isNull() ) { complete = false; break; }
+			if( complete ) return jwt;
+
+			Data userinfo = null;
+			try { userinfo = userInfo(accessToken); }
+			catch(Exception e) { Manager.of(Logger.class).info(OidcProvider.class, e); }
+			if( userinfo == null || !userinfo.isMap() ) return jwt;
+
+			// a userinfo response that is not about the subject of this id_token is not ours to trust
+			String sub = jwt.asString("sub");
+			if( !sub.isBlank() && !sub.equals(userinfo.asString("sub")) ) return jwt;
+
+			Data merged = Data.map();
+			for( Map.Entry<String, Data> c : userinfo.entrySet() ) merged.put(c.getKey(), c.getValue());
+			for( Map.Entry<String, Data> c : jwt.entrySet() ) merged.put(c.getKey(), c.getValue());
+			return merged;
+		}
+
 		public boolean supports(String user)
 		{
 			if( user == null ) return false;
 			User.Type u = Registry.of(User.class).get((x) -> user.equals(x.login()));
 			if( u == null ) return false;
 			Data match = privateData(u);
-			return match != null && match.isList("sub") && match.size() > 0;
+			return match != null && match.isList(BOUND_SUBJECTS) && match.size() > 0;
 		}
 
 		public User.Type authenticate(Data context)
 		{
-			if( context == null || !context.isMap() || !context.containsKey("sub") || !context.asString("iss").equals(issuer()) ) return null;
+			if( context == null || !context.isMap() || !context.asString("iss").equals(issuer()) ) return null;
 			if( !context.asString("aud").equals(clientId()) || (context.asLong("exp")*1000) < System.currentTimeMillis() ) return null;
-			
-			String sub = context.asString("sub");
+
+			String sub = context.asString(subjectClaim());
+			if( sub.isBlank() ) return null;
 			Data data = Manager.of(Vault.class).get(Manager.of(Security.class).hash(id() + "." + sub), this);
 			if( data == null || data.isEmpty() ) return null;
 			
@@ -231,12 +331,13 @@ public class OidcProvider extends Provider
 		
 		public synchronized User.Type join(Data context, User.Type existing)
 		{
-			if( context == null || !context.isMap() || !context.containsKey("sub") || !context.asString("iss").equals(issuer()) ) return null;
+			if( context == null || !context.isMap() || !context.asString("iss").equals(issuer()) ) return null;
 			if( !context.asString("aud").equals(clientId()) || (context.asLong("exp")*1000) < System.currentTimeMillis() ) return null;
-			
-			String sub = context.asString("sub");
-			String login = context.asString("email");
-			String name = context.asString("name");
+
+			String sub = context.asString(subjectClaim());
+			if( sub.isBlank() ) return null;
+			String login = context.asString(loginClaim());
+			String name = context.asString(nameClaim());
 			
 			// check for clash
 			if( existing == null )
@@ -262,12 +363,12 @@ public class OidcProvider extends Provider
 			{
 				// associate to existing user
 				Data bind = privateData(existing);
-				if( bind == null || !bind.isList("sub") ) bind = Data.map().put("sub", Data.list());
-				for( Data b : bind.get("sub") )
+				if( bind == null || !bind.isList(BOUND_SUBJECTS) ) bind = Data.map().put(BOUND_SUBJECTS, Data.list());
+				for( Data b : bind.get(BOUND_SUBJECTS) )
 					if( b.asString().equals(sub) )
 						return existing;
-				
-				bind.get("sub").add(sub);
+
+				bind.get(BOUND_SUBJECTS).add(sub);
 				privateData(existing, bind);
 				
 				// reverse bind
@@ -282,7 +383,7 @@ public class OidcProvider extends Provider
 					.put("active", true)))
 					.name(name.isBlank() ? login.isBlank() ? sub : login : name);
 				// bind him
-				privateData(existing, Data.map().put("sub", Data.list().add(sub)));
+				privateData(existing, Data.map().put(BOUND_SUBJECTS, Data.list().add(sub)));
 				// reverse bind
 				Manager.of(Vault.class).set(Manager.of(Security.class).hash(id() + "." + sub), Data.map().put("user", existing.id()), this);
 				
@@ -291,16 +392,20 @@ public class OidcProvider extends Provider
 		}
 		
 		/**
-		 * Reconciles the user's group memberships against this provider's configuration and the claims of the
-		 * current login. The user is placed into every {@code default_groups} entry and into every mapped group
-		 * whose external value appears in the {@link #groupClaim()} claim. Provider-managed groups (the default
-		 * groups plus every group named in the mapping) that are no longer granted by the claims are removed.
-		 * Groups assigned by any other means are left untouched, so local grants are never lost.
+		 * Reconciles the user's group memberships and attributes against this provider's configuration and the
+		 * claims of the current login. The user is placed into every {@code default_groups} entry and into every
+		 * mapped group whose external value appears in the {@link #groupClaim()} claim. Provider-managed groups
+		 * (the default groups plus every group named in the mapping) that are no longer granted by the claims
+		 * are removed. Groups assigned by any other means are left untouched, so local grants are never lost.
 		 *
 		 * <p>Roles follow from group membership (see {@link Group}), so this is also how role assignment and
 		 * revocation propagate from the identity provider on each login.</p>
+		 *
+		 * <p>Every attribute named in the {@link #attributeMapping()} is owned by this provider on the same
+		 * terms: it is written from its claim when that claim is present and removed when it is absent.
+		 * Attributes that are not mapped are never touched.</p>
 		 * @param user the user to reconcile, typically the result of {@link #join(Data, User.Type)}
-		 * @param claims the verified claims of the current login (id_token or userinfo)
+		 * @param claims the verified claims of the current login, as returned by {@link #claims(Data, String)}
 		 */
 		public synchronized void provision(User.Type user, Data claims)
 		{
@@ -341,6 +446,21 @@ public class OidcProvider extends Provider
 				Group.Type g = Registry.of(Group.class).get(gid);
 				if( g != null && user.isMemberOf(g) ) user.removeRelation("groups", g);
 			}
+
+			// mapped attributes follow the claims: written when present, dropped when absent.
+			// the map is held by reference, so writing to it updates the user.
+			Data attributes = user.attributes();
+			if( attributes == null || !attributes.isMap() ) return;
+			for( Map.Entry<String, Data> a : attributeMapping().entrySet() )
+			{
+				String attribute = a.getKey();
+				String source = a.getValue().asString();
+				if( attribute == null || attribute.isBlank() || source.isBlank() ) continue;
+
+				Data value = claims == null ? null : claims.get(source);
+				if( value == null || value.isNull() ) attributes.remove(attribute);
+				else attributes.put(attribute, value);
+			}
 		}
 
 		public synchronized void leave(User.Type user)
@@ -350,8 +470,8 @@ public class OidcProvider extends Provider
 			if( p == null || p.isEmpty() ) return;
 			
 			privateData(user, null);
-			for( Data sub : p )
-				Manager.of(Vault.class).remove(Manager.of(Security.class).hash(id() + "." + sub), this);
+			for( Data sub : p.get(BOUND_SUBJECTS) )
+				Manager.of(Vault.class).remove(Manager.of(Security.class).hash(id() + "." + sub.asString()), this);
 		}
 		
 		@Override
@@ -383,6 +503,49 @@ public class OidcProvider extends Provider
 				.summary("Client secret")
 				.description("The client secret provided by the OIDC Provider.")
 				.format(Parameter.Format.PASSWORD))
+			.add(new Parameter("scopes")
+				.summary("Scopes")
+				.description("The space-separated scopes requested at the authorization endpoint. Defaults to 'openid email profile'. "
+					+ "A provider only releases the claims covered by the granted scopes, so a mapping that reads a claim outside the standard profile normally needs its scope added here. Must contain 'openid'.")
+				.format(Parameter.Format.TEXT)
+				.optional(true)
+				.defaultValue("openid email profile")
+				.validator((v) ->
+				{
+					String s = v == null ? "" : v.asString();
+					if( s.isBlank() ) return true;
+					for( String scope : s.split(" ") )
+						if( scope.equals("openid") ) return true;
+					return false;
+				}))
+			.add(new Parameter("subject_claim")
+				.summary("Subject claim")
+				.description("The name of the claim (in the id_token or userinfo) that permanently identifies the user at the provider and is bound to a local user. Defaults to 'sub'. "
+					+ "Caution: changing this on a provider that already has users invalidates their existing bindings, and the next login falls back to matching on user id and login.")
+				.format(Parameter.Format.TEXT)
+				.optional(true)
+				.defaultValue("sub"))
+			.add(new Parameter("login_claim")
+				.summary("Login claim")
+				.description("The name of the claim used as the login of users created by this provider, and to match an existing local user whose subject is not bound yet. Defaults to 'email'.")
+				.format(Parameter.Format.TEXT)
+				.optional(true)
+				.defaultValue("email"))
+			.add(new Parameter("name_claim")
+				.summary("Name claim")
+				.description("The name of the claim used as the friendly name of users created by this provider. Defaults to 'name'.")
+				.format(Parameter.Format.TEXT)
+				.optional(true)
+				.defaultValue("name"))
+			.add(new Parameter("attribute_mapping")
+				.summary("Attribute mapping")
+				.description("Maps local user attributes to the claims that feed them, as a data map of attribute name to claim name, for example {\"firstname\":\"given_name\",\"lastname\":\"family_name\"}. "
+					+ "Mapped attributes are reconciled on every login: the value is written when the claim is present and removed when it is absent. Attributes that are not mapped are never touched.")
+				.rule(Parameter.Rule.JSON_MAP)
+				.format(Parameter.Format.JSON)
+				.optional(true)
+				.defaultValue(() -> Data.map())
+				.validator((v) -> v != null && (v.isMap() || Json.decode(v.asString()).isMap())))
 			.add(new Parameter("group_claim")
 				.summary("Group claim")
 				.description("The name of the claim (in the id_token or userinfo) that carries the list of external group identifiers. Defaults to 'groups'.")

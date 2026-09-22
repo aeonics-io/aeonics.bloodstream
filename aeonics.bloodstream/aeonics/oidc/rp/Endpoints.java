@@ -224,7 +224,7 @@ public class Endpoints
 						((OidcProvider.Type)p).autorizeUrl() + "?response_type=code" 
 						+ "&client_id=" + java.net.URLEncoder.encode(((OidcProvider.Type)p).clientId(), StandardCharsets.UTF_8)
 						+ "&redirect_uri=" + java.net.URLEncoder.encode(((OidcProvider.Type)p).redirectUri(), StandardCharsets.UTF_8)
-						+ "&scope=openid%20email"
+						+ "&scope=" + java.net.URLEncoder.encode(((OidcProvider.Type)p).scopes(), StandardCharsets.UTF_8).replace("+", "%20")
 						+ "&state=" + state
 						));
 			}
@@ -332,28 +332,20 @@ public class Endpoints
 				try { jwt = checkJwt(op, response.asString("id_token")); }
 				catch(Exception e) { return redirectClientError(relayState, "invalid_token"); }
 
+				// the identity, group and attribute claims this provider reads may not all be embedded in the
+				// id_token, so complete them from the userinfo endpoint before anything reads them
+				Data claims = op.claims(jwt, response.asString("access_token"));
+
 				// if we arrive here, it means the JWT from the relying party was successful
 				// so we automatically join the response user to our provider
-				user = op.join(jwt, null);
+				user = op.join(claims, null);
 				if( user == null || user == User.ANONYMOUS ) return redirectClientError(relayState, "invalid_token");
 
 				// a deactivated user is denied before any token is issued, regardless of a valid external login
 				if( !user.active() ) return redirectClientError(relayState, "access_denied");
 
-				// reconcile group memberships (and hence roles) from the provider config and the login claims.
-				// some IdPs do not embed the group claim in the id_token; when it is absent, fall back to the
-				// userinfo endpoint (fetched with the provider's access token) and provision from there.
-				Data claims = jwt;
-				if( !jwt.asString("iss").equals(Common.OP_ISSUER_URL) && jwt.get(op.groupClaim()).isNull() )
-				{
-					try
-					{
-						Data userinfo = op.userInfo(response.asString("access_token"));
-						if( userinfo != null && userinfo.isMap() && !userinfo.get(op.groupClaim()).isNull() )
-							claims = userinfo;
-					}
-					catch(Exception e) { Manager.of(Logger.class).info(OidcProvider.class, e); }
-				}
+				// reconcile group memberships (and hence roles) and mapped attributes from the provider
+				// config and the login claims
 				op.provision(user, claims);
 
 				String token = null;
