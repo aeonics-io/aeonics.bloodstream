@@ -337,11 +337,30 @@ public class Endpoints
 				user = op.join(jwt, null);
 				if( user == null || user == User.ANONYMOUS ) return redirectClientError(relayState, "invalid_token");
 
+				// a deactivated user is denied before any token is issued, regardless of a valid external login
+				if( !user.active() ) return redirectClientError(relayState, "access_denied");
+
+				// reconcile group memberships (and hence roles) from the provider config and the login claims.
+				// some IdPs do not embed the group claim in the id_token; when it is absent, fall back to the
+				// userinfo endpoint (fetched with the provider's access token) and provision from there.
+				Data claims = jwt;
+				if( !jwt.asString("iss").equals(Common.OP_ISSUER_URL) && jwt.get(op.groupClaim()).isNull() )
+				{
+					try
+					{
+						Data userinfo = op.userInfo(response.asString("access_token"));
+						if( userinfo != null && userinfo.isMap() && !userinfo.get(op.groupClaim()).isNull() )
+							claims = userinfo;
+					}
+					catch(Exception e) { Manager.of(Logger.class).info(OidcProvider.class, e); }
+				}
+				op.provision(user, claims);
+
 				String token = null;
 				if( jwt.asString("iss").equals(Common.OP_ISSUER_URL) )
 					token = response.asString("access_token");
 				else
-					token = Manager.of(Security.class).generateToken(user, Common.OP_ACCESS_TOKEN_TTL * 1000L, true, "topic", "http").value();
+					token = Manager.of(Security.class).generateToken(user, op.accessTokenTtl() * 1000L, true, "topic", "http").value();
 
 				if( !relayState.isEmpty("app_client") )
 				{
