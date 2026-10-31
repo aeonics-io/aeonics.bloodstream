@@ -182,8 +182,7 @@ public class OidcProvider extends Provider
 		}
 		
 		/**
-		 * Decodes a JWK base64url value (RFC 7518 sec. 6.3.1). The standard Base64 alphabet is
-		 * accepted too: older Aeonics OPs publish their JWKS with it.
+		 * Decodes a JWK base64url value (RFC 7518 sec. 6.3.1), also accepting the standard Base64 alphabet.
 		 */
 		private static byte[] decodeJwk(String value)
 		{

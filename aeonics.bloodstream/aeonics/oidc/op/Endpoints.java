@@ -972,20 +972,11 @@ public class Endpoints
 			
 			if( !data.isEmpty("code_challenge") || !codeVerifier.isBlank() )
 			{
-				if( data.asString("code_challenge_method").equals("plain") )
-				{
-					if( !codeVerifier.equals(data.asString("code_challenge")) )
-						throw new HttpException(400, Data.map().put("error", "invalid_grant").put("error_description", "A6"));
-				}
-				else if( data.asString("code_challenge_method").equals("S256") )
-				{
-					MessageDigest md = MessageDigest.getInstance("SHA-256");
-					String codeChallenge = Base64.getUrlEncoder().withoutPadding().encodeToString(md.digest(codeVerifier.getBytes(StandardCharsets.US_ASCII)));
-					if( !codeChallenge.equals(data.asString("code_challenge")) )
-						throw new HttpException(400, Data.map().put("error", "invalid_grant").put("error_description", "A7"));
-				}
-				else
+				String method = data.asString("code_challenge_method");
+				if( !method.equals("plain") && !method.equals("S256") )
 					throw new HttpException(400, Data.map().put("error", "invalid_grant").put("error_description", "A8"));
+				if( !Common.verifyPkce(method, codeVerifier, data.asString("code_challenge")) )
+					throw new HttpException(400, Data.map().put("error", "invalid_grant").put("error_description", method.equals("plain") ? "A6" : "A7"));
 			}
 			
 			// prevent timing side-channel attack
