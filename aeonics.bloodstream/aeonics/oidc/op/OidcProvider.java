@@ -172,13 +172,22 @@ public class OidcProvider extends Provider
 			{
 	            return KeyFactory.getInstance("RSA").generatePublic(
 	            	new RSAPublicKeySpec(
-	            		new BigInteger(1, Base64.getDecoder().decode(key.asString("n").getBytes())), 
-	            		new BigInteger(1, Base64.getDecoder().decode(key.asString("e").getBytes()))));
+	            		new BigInteger(1, decodeJwk(key.asString("n"))), 
+	            		new BigInteger(1, decodeJwk(key.asString("e")))));
 			}
 			catch(Exception e)
 			{
 				throw new RuntimeException("Broken signing key " + id);
 			}
+		}
+		
+		/**
+		 * Decodes a JWK base64url value (RFC 7518 sec. 6.3.1). The standard Base64 alphabet is
+		 * accepted too: older Aeonics OPs publish their JWKS with it.
+		 */
+		private static byte[] decodeJwk(String value)
+		{
+			return Base64.getUrlDecoder().decode(value.replace('+', '-').replace('/', '_'));
 		}
 		
 		public String clientId() { return valueOf("client_id").asString(); }

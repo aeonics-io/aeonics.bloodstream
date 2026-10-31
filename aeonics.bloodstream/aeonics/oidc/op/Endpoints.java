@@ -210,6 +210,8 @@ public class Endpoints
 				.put("id_token_signing_alg_values_supported", Data.list().add("RS256"))
 				// 	JSON array containing a list of Client Authentication methods supported by this Token Endpoint
 				.put("token_endpoint_auth_methods_supported", Data.list().add("client_secret_post"))
+				// JSON array containing a list of the PKCE code challenge methods supported by this authorization server
+				.put("code_challenge_methods_supported", Data.list().add("S256").add("plain"))
 				// JSON array containing a list of the Claim Names of the Claims that the OpenID Provider MAY be able to supply values for
 				.put("claims_supported", Data.list().add("name"))
 				;
@@ -978,7 +980,7 @@ public class Endpoints
 				else if( data.asString("code_challenge_method").equals("S256") )
 				{
 					MessageDigest md = MessageDigest.getInstance("SHA-256");
-					String codeChallenge = new String(Base64.getEncoder().encode(md.digest(codeVerifier.getBytes())));
+					String codeChallenge = Base64.getUrlEncoder().withoutPadding().encodeToString(md.digest(codeVerifier.getBytes(StandardCharsets.US_ASCII)));
 					if( !codeChallenge.equals(data.asString("code_challenge")) )
 						throw new HttpException(400, Data.map().put("error", "invalid_grant").put("error_description", "A7"));
 				}
