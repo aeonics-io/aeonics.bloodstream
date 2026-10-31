@@ -1,7 +1,10 @@
 package aeonics.oidc;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.security.PrivateKey;
 import java.security.interfaces.RSAPublicKey;
+import java.util.Base64;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -17,6 +20,26 @@ import aeonics.util.Json;
 public class Common
 {
 	private Common() { /* no instances */ }
+	
+	/**
+	 * Verifies a PKCE code_verifier against a stored code_challenge (RFC 7636 sec. 4.6).
+	 * Both comparisons are constant time.
+	 * @param method the challenge method, "S256" or "plain"
+	 * @param verifier the code_verifier presented at redemption
+	 * @param challenge the code_challenge stored at initiation
+	 * @return true if the verifier matches the challenge
+	 * @throws Exception if SHA-256 is unavailable
+	 */
+	public static boolean verifyPkce(String method, String verifier, String challenge) throws Exception
+	{
+		if( verifier == null || verifier.isBlank() || challenge == null || challenge.isBlank() ) return false;
+		if( "plain".equals(method) )
+			return MessageDigest.isEqual(verifier.getBytes(StandardCharsets.US_ASCII), challenge.getBytes(StandardCharsets.US_ASCII));
+
+		MessageDigest md = MessageDigest.getInstance("SHA-256");
+		String computed = Base64.getUrlEncoder().withoutPadding().encodeToString(md.digest(verifier.getBytes(StandardCharsets.US_ASCII)));
+		return MessageDigest.isEqual(computed.getBytes(StandardCharsets.US_ASCII), challenge.getBytes(StandardCharsets.US_ASCII));
+	}
 	
 	/**
 	 * Issuer Identifier for the Issuer of the response. 

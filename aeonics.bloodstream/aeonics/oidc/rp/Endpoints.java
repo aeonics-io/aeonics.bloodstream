@@ -2,7 +2,6 @@ package aeonics.oidc.rp;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.security.Signature;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
@@ -119,24 +118,6 @@ public class Endpoints
 		}
 		else
 			return redirectOrigin(relayState.asString("referer"), error);
-	}
-
-	/**
-	 * Verifies a PKCE code_verifier against a stored code_challenge.
-	 * @param method the challenge method, "S256" or "plain"
-	 * @param verifier the code_verifier presented at redemption
-	 * @param challenge the code_challenge stored at initiation
-	 * @return true if the verifier matches the challenge
-	 */
-	private static boolean verifyPkce(String method, String verifier, String challenge) throws Exception
-	{
-		if( verifier == null || verifier.isBlank() || challenge == null || challenge.isBlank() ) return false;
-		if( "plain".equals(method) )
-			return MessageDigest.isEqual(verifier.getBytes(StandardCharsets.US_ASCII), challenge.getBytes(StandardCharsets.US_ASCII));
-
-		MessageDigest md = MessageDigest.getInstance("SHA-256");
-		String computed = Base64.getUrlEncoder().withoutPadding().encodeToString(md.digest(verifier.getBytes(StandardCharsets.US_ASCII)));
-		return MessageDigest.isEqual(computed.getBytes(StandardCharsets.US_ASCII), challenge.getBytes(StandardCharsets.US_ASCII));
 	}
 
 	/**
@@ -470,7 +451,7 @@ public class Endpoints
 				throw new HttpException(400, Data.map().put("error", "invalid_client").put("error_description", "Client mismatch"));
 
 			boolean ok;
-			try { ok = verifyPkce(data.asString("code_challenge_method"), params.asString("code_verifier"), data.asString("code_challenge")); }
+			try { ok = Common.verifyPkce(data.asString("code_challenge_method"), params.asString("code_verifier"), data.asString("code_challenge")); }
 			catch(Exception e) { ok = false; }
 			if( !ok )
 				throw new HttpException(400, Data.map().put("error", "invalid_grant").put("error_description", "Invalid code_verifier"));
