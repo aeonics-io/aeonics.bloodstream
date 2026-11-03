@@ -45,6 +45,7 @@ public class Main extends Plugin
 	{
 		Lifecycle.on(Phase.LOAD, this::onLoad);
 		Lifecycle.on(Phase.CONFIG, this::onConfig);
+		Lifecycle.before(Phase.RUN, this::createDefaultPolicies);
 		Lifecycle.on(Phase.RUN, this::onRun);
 		Lifecycle.after(Phase.RUN, this::afterRun);
 		Lifecycle.after(Phase.RUN, this::registerApps);
@@ -223,6 +224,28 @@ public class Main extends Plugin
 			.name("factory");
 	}
 	
+	/**
+	 * Creates the default deny policy on the first boot, with its rule.
+	 * The listeners start in the RUN phase: the policy must exist before, so that no request
+	 * reaches the meta or admin apis while it is missing.
+	 */
+	private void createDefaultPolicies()
+	{
+		if( Manager.of(Config.class).get(Security.class, "otp.initialized").asBool() ) return;
+		
+		// restrict access to /api/meta and /api/admin
+		Rule.Type rule = new Rule.And().template().create()
+			.addRelation("rules", new Rule.Or().template().create()
+				.addRelation("rules", new Rule.MatchContext().template().create(Data.map().put("parameters", Data.map().put("property", "path").put("value", "/api/meta/#").put("wildcard", true))))
+				.addRelation("rules", new Rule.MatchContext().template().create(Data.map().put("parameters", Data.map().put("property", "path").put("value", "/api/admin/#").put("wildcard", true)))))
+			.addRelation("rules", new Rule.Not().template().create().addRelation("rule", new Rule.Role().template().create(Data.map().put("parameters", Data.map().put("role", Role.SUPERADMIN.id())))))
+			.cast();
+		new Policy.Deny().template().create(Data.map()
+				.put("parameters", Data.map().put("scope", "http"))
+				.put("relationships", Data.map().put("rule", Data.list().add(Data.map().put("id", rule.id())))))
+			.name("Deny /api/meta and /api/admin to non administrators");
+	}
+	
 	private void onRun()
 	{
 		// bind the config
@@ -318,15 +341,6 @@ public class Main extends Plugin
 		
 		if( !c.get(Security.class, "otp.initialized").asBool() )
 		{
-			// restrict access to /api/meta
-			Policy.Type policy = new Policy.Deny().template().create(Data.map().put("parameters", Data.map().put("scope", "http")));
-			policy.name("Deny /api/meta and /api/admin to non administrators");
-			policy.addRelation("rule", new Rule.And().template().create()
-				.addRelation("rules", new Rule.Or().template().create()
-					.addRelation("rules", new Rule.MatchContext().template().create(Data.map().put("parameters", Data.map().put("property", "path").put("value", "/api/meta/#").put("wildcard", true))))
-					.addRelation("rules", new Rule.MatchContext().template().create(Data.map().put("parameters", Data.map().put("property", "path").put("value", "/api/admin/#").put("wildcard", true)))))
-				.addRelation("rules", new Rule.Not().template().create().addRelation("rule", new Rule.Role().template().create(Data.map().put("parameters", Data.map().put("role", Role.SUPERADMIN.id()))))));
-			
 			// set and save the monitoring storage
 			Storage.Type monitor = new Storage.File().template().create(Data.map().put("parameters", Data.map().put("root", Manager.of(Config.class).get(Monitor.class, "path")))).name("Monitor statistics");
 			c.set(Monitor.class, "storage", Data.of(monitor.id()));
