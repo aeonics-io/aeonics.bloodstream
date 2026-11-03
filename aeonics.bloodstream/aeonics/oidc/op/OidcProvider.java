@@ -312,10 +312,14 @@ public class OidcProvider extends Provider
 		public boolean supports(String user)
 		{
 			if( user == null ) return false;
-			User.Type u = Registry.of(User.class).get((x) -> user.equals(x.login()));
-			if( u == null ) return false;
-			Data match = privateData(u);
-			return match != null && match.isList(BOUND_SUBJECTS) && match.size() > 0;
+			return supports(Registry.of(User.class).get((x) -> user.equals(x.login())));
+		}
+
+		public boolean supports(User.Type user)
+		{
+			if( user == null ) return false;
+			Data match = privateData(user);
+			return match != null && match.isList(BOUND_SUBJECTS) && match.get(BOUND_SUBJECTS).size() > 0;
 		}
 
 		/**
