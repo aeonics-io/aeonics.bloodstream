@@ -303,8 +303,9 @@ public class Endpoints
 			}
 			else
 			{
+				// a remote provider logs in through its own redirect flow, never with credentials given here
 				Provider.Type p = Registry.of(Provider.class).get(params.asString("provider"));
-				if( p != null && p.valueOf("active").asBool() )
+				if( p != null && !(p instanceof Provider.Remote) && p.active() )
 					user = p.authenticate(params.get("credentials"));
 			}
 
@@ -1046,9 +1047,10 @@ public class Endpoints
 			if( _userId != null && Manager.of(Security.class).isLocked(_userId) )
 				throw new HttpException(401);
 
+			// a remote provider logs in through its own redirect flow, never with a password
 			for( Provider.Type p : Registry.of(Provider.class) )
 			{
-				if( p.active() && p.supports(username) )
+				if( p.active() && !(p instanceof Provider.Remote) && p.supports(username) )
 				{
 					try {
 						user = p.authenticate(params);

@@ -318,18 +318,17 @@ public class OidcProvider extends Provider
 			return match != null && match.isList(BOUND_SUBJECTS) && match.size() > 0;
 		}
 
+		/**
+		 * Never authenticates: always returns null.
+		 * <p>The proof of a federated identity is the id_token signed by the provider. It is verified in the
+		 * login redirect flow, which then binds the user with {@link #join(Data, User.Type)}. Credentials given
+		 * directly (a login form, a password grant) carry no such proof: a list of claims can be written by anyone.</p>
+		 * @param context ignored
+		 * @return null
+		 */
 		public User.Type authenticate(Data context)
 		{
-			if( context == null || !context.isMap() || !context.asString("iss").equals(issuer()) ) return null;
-			if( !context.asString("aud").equals(clientId()) || (context.asLong("exp")*1000) < System.currentTimeMillis() ) return null;
-
-			String sub = context.asString(subjectClaim());
-			if( sub.isBlank() ) return null;
-			Data data = Manager.of(Vault.class).get(Manager.of(Security.class).hash(id() + "." + sub), this);
-			if( data == null || data.isEmpty() ) return null;
-			
-			// caution, we auth based on the user ID, not the login. See #join()
-			return Registry.of(User.class).get((u) -> data.asString("user").equals(u.id()));
+			return null;
 		}
 		
 		public User.Type populate(String user_id)
@@ -498,7 +497,7 @@ public class OidcProvider extends Provider
 	{
 		return super.template()
 			.summary("OIDC Identity Provider")
-			.description("Delegates the authentication to an OIDC Identity Provider. Users must be provisionned in the system to match successfully.")
+			.description("Delegates the authentication to an OIDC Identity Provider through its login redirect. On the first login, the user is matched to an existing account or created.")
 			.add(new Parameter("wellknown")
 				.summary("Well known OpenID Configuration URL")
 				.description("The full URL to the /.well-known/openid-configuration file.")
