@@ -23,8 +23,9 @@ public class Common
 	
 	/**
 	 * Verifies a PKCE code_verifier against a stored code_challenge (RFC 7636 sec. 4.6).
-	 * Both comparisons are constant time.
-	 * @param method the challenge method, "S256" or "plain"
+	 * Both comparisons are constant time. A missing method (null or empty) is "plain" (RFC 7636 sec. 4.3),
+	 * any method other than "S256" or "plain" fails closed: nothing verifies.
+	 * @param method the challenge method: "S256", "plain", or null or empty for plain
 	 * @param verifier the code_verifier presented at redemption
 	 * @param challenge the code_challenge stored at initiation
 	 * @return true if the verifier matches the challenge
@@ -33,8 +34,9 @@ public class Common
 	public static boolean verifyPkce(String method, String verifier, String challenge) throws Exception
 	{
 		if( verifier == null || verifier.isBlank() || challenge == null || challenge.isBlank() ) return false;
-		if( "plain".equals(method) )
+		if( method == null || method.isEmpty() || "plain".equals(method) )
 			return MessageDigest.isEqual(verifier.getBytes(StandardCharsets.US_ASCII), challenge.getBytes(StandardCharsets.US_ASCII));
+		if( !"S256".equals(method) ) return false;
 
 		MessageDigest md = MessageDigest.getInstance("SHA-256");
 		String computed = Base64.getUrlEncoder().withoutPadding().encodeToString(md.digest(verifier.getBytes(StandardCharsets.US_ASCII)));

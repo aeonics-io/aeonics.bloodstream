@@ -972,7 +972,9 @@ public class Endpoints
 			
 			if( !data.isEmpty("code_challenge") || !codeVerifier.isBlank() )
 			{
+				// a missing method is plain (RFC 7636 sec. 4.3)
 				String method = data.asString("code_challenge_method");
+				if( method.isEmpty() ) method = "plain";
 				if( !method.equals("plain") && !method.equals("S256") )
 					throw new HttpException(400, Data.map().put("error", "invalid_grant").put("error_description", "A8"));
 				if( !Common.verifyPkce(method, codeVerifier, data.asString("code_challenge")) )
