@@ -94,15 +94,17 @@ public class Main extends Plugin
 				.optional(false));
 		c.declare(Monitor.class, new Parameter("path")
 				.summary("Monitor data storage path")
-				.description("The default storage location for the monitor data.")
+				.description("The default storage location for the monitor data. It is required: an empty or blank location is refused.")
 				.format(Parameter.Format.TEXT)
-				.optional(true)
+				.min(1)
+				.rule(Parameter.Rule.NOT_BLANK)
 				.defaultValue("stats"));
 		c.declare(Security.class, new Parameter("path")
 				.summary("Security data storage path")
-				.description("The default storage location for the security data.")
+				.description("The default storage location for the security data. It is required: an empty or blank location is refused.")
 				.format(Parameter.Format.TEXT)
-				.optional(true)
+				.min(1)
+				.rule(Parameter.Rule.NOT_BLANK)
 				.defaultValue("security"));
 		c.declare(RelyingParty.class, new Parameter("name")
 				.summary("Default Relying Party Name")
