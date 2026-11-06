@@ -1247,8 +1247,9 @@ class WorkflowPage extends Page
 					{
 						if( e.name && !e.name.startsWith('__') )
 						{
-							if( e.type != 'checkbox' || e.checked )
-								data.parameters[e.name] = e.value;
+							// a checkbox always sends its state, so that a default of true can be turned off
+							if( e.type == 'checkbox' ) data.parameters[e.name] = e.checked ? 'true' : 'false';
+							else data.parameters[e.name] = e.value;
 						}
 					}
 
