@@ -3,6 +3,7 @@ package aeonics.oidc.op;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.Signature;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Objects;
 import java.util.StringJoiner;
@@ -45,6 +46,18 @@ public class Endpoints
 	}
 
 	/**
+	 * Splits a space separated scope into its scope tokens. Empty tokens (repeated, leading or trailing spaces)
+	 * are removed: an empty scope means nothing.
+	 * @param scope the scope, may be null
+	 * @return the scope tokens
+	 */
+	private static String[] scopes(String scope)
+	{
+		if( scope == null ) return new String[0];
+		return Arrays.stream(StringUtils.split(scope, " ")).filter((s) -> !s.isEmpty()).toArray(String[]::new);
+	}
+
+	/**
 	 * Validates the input scope based on the existing roles available for that registered client
 	 * @param client the registered client
 	 * @param scope the requested scope
@@ -54,10 +67,9 @@ public class Endpoints
 	{
 		Objects.requireNonNull(client);
 		Objects.requireNonNull(user);
-		if( scope == null ) scope = "";
 		
 		StringJoiner sj = new StringJoiner(" ").add("topic").add("http");
-		String[] scopes = StringUtils.split(scope, " ");
+		String[] scopes = scopes(scope);
 		for( String s : scopes )
 		{
 			Role.Type r = Registry.of(Role.class).get(s);
@@ -582,7 +594,7 @@ public class Endpoints
 			if( data.asString("response_type").equals("token") || data.asString("response_type").endsWith(" token") )
 			{
 				long expire_in = Common.OP_ACCESS_TOKEN_TTL;
-				token = Manager.of(Security.class).generateToken(user, expire_in * 1000L, false, StringUtils.split(scope, " ")).value();
+				token = Manager.of(Security.class).generateToken(user, expire_in * 1000L, false, scopes(scope)).value();
 				uri += (uri.endsWith("&") ? "" : "&" )
 					+ "access_token=" + token
 					+ "&token_type=bearer"
@@ -994,7 +1006,7 @@ public class Endpoints
 			String scope = validateScope(c, data.asString("scope"), user);
 
 			long expire_in = Common.OP_ACCESS_TOKEN_TTL;
-			String token = Manager.of(Security.class).generateToken(user, expire_in * 1000L, false, StringUtils.split(scope, " ")).value();
+			String token = Manager.of(Security.class).generateToken(user, expire_in * 1000L, false, scopes(scope)).value();
 			String refreshToken = Manager.of(Security.class).randomHash();
 			Data refreshState = Data.map()
 				.put("client", c.id())
@@ -1073,7 +1085,7 @@ public class Endpoints
 			scope = validateScope(c, scope, user);
 			
 			long expire_in = Common.OP_ACCESS_TOKEN_TTL;
-			String token = Manager.of(Security.class).generateToken(user, expire_in * 1000L, false, StringUtils.split(scope, " ")).value();
+			String token = Manager.of(Security.class).generateToken(user, expire_in * 1000L, false, scopes(scope)).value();
 			String refreshToken = Manager.of(Security.class).randomHash();
 			Data refreshState = Data.map()
 				.put("client", c.id())
@@ -1118,7 +1130,7 @@ public class Endpoints
 			scope = validateScope(c, scope, user);
 			
 			long expire_in = Common.OP_ACCESS_TOKEN_TTL;
-			String token = Manager.of(Security.class).generateToken(user, expire_in * 1000L, false, StringUtils.split(scope, " ")).value();
+			String token = Manager.of(Security.class).generateToken(user, expire_in * 1000L, false, scopes(scope)).value();
 			String refreshToken = Manager.of(Security.class).randomHash();
 			Data refreshState = Data.map()
 				.put("client", c.id())
@@ -1166,7 +1178,7 @@ public class Endpoints
 				throw new HttpException(400, Data.map().put("error", "invalid_grant").put("error_description", "R4"));
 			
 			long expire_in = Common.OP_ACCESS_TOKEN_TTL;
-			String token = Manager.of(Security.class).generateToken(user, expire_in * 1000L, false, StringUtils.split(scope, " ")).value();
+			String token = Manager.of(Security.class).generateToken(user, expire_in * 1000L, false, scopes(scope)).value();
 			String newRefreshToken = Manager.of(Security.class).randomHash();
 			Data newRefreshState = Data.map()
 				.put("client", c.id())
