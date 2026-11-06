@@ -4,6 +4,7 @@ import aeonics.data.Data;
 import aeonics.entity.security.User;
 import aeonics.http.Endpoint;
 import aeonics.http.Endpoint.Rest;
+import aeonics.http.HttpException;
 import aeonics.manager.Config;
 import aeonics.manager.Manager;
 import aeonics.template.Parameter;
@@ -134,7 +135,9 @@ public class Configuration
 		.<Rest.Type>cast()
 		.process((params, user) ->
 		{
-			Manager.of(Config.class).set(params.asString("entity"), params.asString("name"), params.get("value"));
+			// a value refused by the parameter rules is a client error, the message names the parameter
+			try { Manager.of(Config.class).set(params.asString("entity"), params.asString("name"), params.get("value")); }
+			catch(IllegalArgumentException e) { throw new HttpException(400, e.getMessage()); }
 			return null;
 		})
 		.url("/api/admin/config/{entity}/{name}")

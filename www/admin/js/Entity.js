@@ -177,8 +177,9 @@ class Entity
 							{
 								if( e.name && !e.name.startsWith('__') )
 								{
-									if( e.type != 'checkbox' || e.checked )
-										data.parameters[e.name] = e.value;
+									// a checkbox always sends its state, so that a default of true can be turned off
+									if( e.type == 'checkbox' ) data.parameters[e.name] = e.checked ? 'true' : 'false';
+									else data.parameters[e.name] = e.value;
 								}
 								else if( e.name == '__rel' )
 								{
@@ -301,27 +302,29 @@ class Entity
 
 	static __getField(key, detail, value, readonly)
 	{
+		// a stored value is shown as it is, even 0, false or empty: the default only stands for a missing value
+		if( value === undefined || value === null ) value = detail.defaultValue;
 		switch(detail.format)
 		{
 			default:
 			case "opaque":
 			case "text":
-				return Node.input({type: 'text', readOnly: readonly, name: key, id: 'entity__' + key, value: value||detail.defaultValue||''});
+				return Node.input({type: 'text', readOnly: readonly, name: key, id: 'entity__' + key, value: value ?? ''});
 			case "json":
-				return Node.textarea({name: key, readOnly: readonly, id: 'entity__' + key}, JSON.stringify(value||detail.defaultValue));
+				return Node.textarea({name: key, readOnly: readonly, id: 'entity__' + key}, value === undefined || value === null ? '' : JSON.stringify(value));
 			case "code":
 			case "longtext":
-				return Node.textarea({name: key, readOnly: readonly, id: 'entity__' + key}, ''+(value||detail.defaultValue));
+				return Node.textarea({name: key, readOnly: readonly, id: 'entity__' + key}, ''+(value ?? ''));
 			case "number":
-				return Node.input({type: 'number', readOnly: readonly, name: key, id: 'entity__' + key, value: value||detail.defaultValue||'0'});
+				return Node.input({type: 'number', readOnly: readonly, name: key, id: 'entity__' + key, value: value ?? '0'});
 			case "password":
-				return Node.input({type: 'password', readOnly: readonly, name: key, id: 'entity__' + key, value: value||detail.defaultValue||''});
+				return Node.input({type: 'password', readOnly: readonly, name: key, id: 'entity__' + key, value: value ?? ''});
 			case "boolean":
-				return Node.input({type: 'checkbox', disabled: readonly, value: "true", name: key, id: 'entity__' + key, checked: value||detail.defaultValue||false});
+				return Node.input({type: 'checkbox', disabled: readonly, value: "true", name: key, id: 'entity__' + key, checked: value === true || value === 'true'});
 			case "date":
-				return Node.input({type: 'date', readOnly: readonly, name: key, id: 'entity__' + key, value: value||detail.defaultValue||''});
+				return Node.input({type: 'date', readOnly: readonly, name: key, id: 'entity__' + key, value: value ?? ''});
 			case "time":
-				return Node.input({type: 'time', readOnly: readonly, name: key, id: 'entity__' + key, value: value||detail.defaultValue||''});
+				return Node.input({type: 'time', readOnly: readonly, name: key, id: 'entity__' + key, value: value ?? ''});
 			case "datetime":
 			{
 				var date = new Date();
@@ -329,16 +332,12 @@ class Entity
 					date = new Date(value);
 				else if( typeof value == 'string' )
 					date = new Date(value.replace(/\[.*\]$/, ''));
-				else if( typeof detail.defaultValue == 'number' )
-					date = new Date(detail.defaultValue);
-				else if( typeof detail.defaultValue == 'string' )
-					date = new Date(detail.defaultValue.replace(/\[.*\]$/, ''));
 				date = new Date(date - date.getTimezoneOffset() * 60000);
 
 				return Node.input({type: 'datetime-local', readOnly: readonly, name: key, id: 'entity__' + key, value: date.toISOString().slice(0, -1)});
 			}
 			case "select":
-				return Node.select({name: key, readOnly: readonly, id: 'entity__' + key, value: value||detail.defaultValue||''},
+				return Node.select({name: key, readOnly: readonly, id: 'entity__' + key, value: value ?? ''},
 					detail.values.map(v => Node.option({value: v}, safeHtml(v))));
 		}
 	}
@@ -392,8 +391,9 @@ class Entity
 							name = e.selectedOptions[0].text;
 						if( e.name && !e.name.startsWith('__') )
 						{
-							if( e.type != 'checkbox' || e.checked )
-								data[e.name] = e.value;
+							// a checkbox always sends its state, so that a default of true can be turned off
+							if( e.type == 'checkbox' ) data[e.name] = e.checked ? 'true' : 'false';
+							else data[e.name] = e.value;
 						}
 					}
 					m.ok();
