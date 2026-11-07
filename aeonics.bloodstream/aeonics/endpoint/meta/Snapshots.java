@@ -132,6 +132,8 @@ public class Snapshots
 			else zip = params.asString("zip").getBytes(StandardCharsets.ISO_8859_1);
 
 			try { Manager.of(Snapshot.class).upload(zip); }
+			// a refused snapshot is explained to the uploader, any other failure is internal
+			catch(IllegalArgumentException e) { throw new HttpException(422, e.getMessage()); }
 			catch(Exception e) { throw new HttpException(422, e); }
 			return Data.map().put("success", true);
 		})
