@@ -51,13 +51,14 @@ public class Plugins
 			{
 				String path = Manager.of(Config.class).get(aeonics.Plugin.class, "path").asString();
 				Path p = Path.of(path);
-				if( !Files.isDirectory(p) ) throw new Exception("Destination directory does not exist");
+				if( !Files.isDirectory(p) ) throw new HttpException(422, "Destination directory does not exist");
 				
 				byte[] jar = params.get("file").asString("content").getBytes(StandardCharsets.ISO_8859_1);
 				Path f = Path.of(params.get("file").asString("name")).normalize().getFileName();
 				
 				Files.write(p.resolve(f), jar);
 			}
+			catch(HttpException e) { throw e; }
 			catch(Exception e) { throw new HttpException(422, e); }
 			return Data.map().put("success", true);
 		})
@@ -88,7 +89,8 @@ public class Plugins
 				if( !Files.isRegularFile(p) ) throw new IllegalArgumentException("Target plugin does not exist");
 				Files.delete(p);
 			}
-			catch(IllegalArgumentException e) { throw new HttpException(422, e); }
+			// these messages are about the client's own input
+			catch(IllegalArgumentException e) { throw new HttpException(422, e.getMessage()); }
 			return Data.map().put("success", true);
 		})
 		.url(ROOT + "plugin/{file}")
