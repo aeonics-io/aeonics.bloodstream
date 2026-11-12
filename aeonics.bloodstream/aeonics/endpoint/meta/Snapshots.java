@@ -6,6 +6,7 @@ import aeonics.data.Data;
 import aeonics.http.Endpoint;
 import aeonics.http.HttpException;
 import aeonics.http.Endpoint.Rest;
+import aeonics.manager.Executor;
 import aeonics.manager.Manager;
 import aeonics.manager.Snapshot;
 import aeonics.template.Parameter;
@@ -87,7 +88,11 @@ public class Snapshots
 		.<Rest.Type>cast()
 		.process((params, user) ->
 		{
-			Manager.of(Snapshot.class).restore(params.asString("name")).await();
+			Executor.Task<Void> task = null;
+			// an unknown or invalid snapshot name is the caller's mistake, any other failure is internal
+			try { task = Manager.of(Snapshot.class).restore(params.asString("name")); }
+			catch(IllegalArgumentException e) { throw new HttpException(400, e.getMessage()); }
+			task.await();
 			return Data.map().put("success", true);
 		})
 		.url("/api/admin/snapshot/restore/{name}")
@@ -107,7 +112,9 @@ public class Snapshots
 		.<Rest.Type>cast()
 		.process((params, user) ->
 		{
-			Manager.of(Snapshot.class).remove(params.asString("name"));
+			// an unknown or invalid snapshot name is the caller's mistake, any other failure is internal
+			try { Manager.of(Snapshot.class).remove(params.asString("name")); }
+			catch(IllegalArgumentException e) { throw new HttpException(400, e.getMessage()); }
 			return Data.map().put("success", true);
 		})
 		.url("/api/admin/snapshot/{name}")
@@ -132,9 +139,8 @@ public class Snapshots
 			else zip = params.asString("zip").getBytes(StandardCharsets.ISO_8859_1);
 
 			try { Manager.of(Snapshot.class).upload(zip); }
-			// a refused snapshot is explained to the uploader, any other failure is internal
-			catch(IllegalArgumentException e) { throw new HttpException(422, e.getMessage()); }
-			catch(Exception e) { throw new HttpException(422, e); }
+			// a refused snapshot is explained to the uploader, any other failure is internal and answered with a 500
+			catch(IllegalArgumentException e) { throw new HttpException(400, e.getMessage()); }
 			return Data.map().put("success", true);
 		})
 		.url("/api/admin/snapshot/upload")
@@ -154,7 +160,10 @@ public class Snapshots
 		.<Rest.Type>cast()
 		.process((params, user) ->
 		{
-			byte[] snapshot = Manager.of(Snapshot.class).download(params.asString("name"));
+			byte[] snapshot = null;
+			// an unknown or invalid snapshot name is the caller's mistake, any other failure is internal
+			try { snapshot = Manager.of(Snapshot.class).download(params.asString("name")); }
+			catch(IllegalArgumentException e) { throw new HttpException(400, e.getMessage()); }
 			return Data.map()
 				.put("isHttpResponse", true)
 				.put("code", 200)
