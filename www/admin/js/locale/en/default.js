@@ -291,7 +291,7 @@ export default {
 		+ "in case of system restart.<br />After the restore operation is complete, you may have to login again.",
 	'snapshot.remove.success': "Snapshot removed",
 	'snapshot.remove.error': "Could not remove snapshot",
-	'snapshot.restore.success': "Snapshot restore started, the servers restart while it runs",
+	'snapshot.restore.success': "Snapshot restore requested, the servers restart while it runs; check the logs if nothing changes",
 	'snapshot.restore.error': "Could not restore snapshot",
 	'snapshot.download.error': "Could not download snapshot",
 	'snapshot.download.key': "Key to encrypt the download with, to give again when uploading it.<br />Leave empty for a plain download.",
