@@ -170,8 +170,9 @@ public class Main extends Plugin
 			.summary("OIDC OP JWT private key")
 			.description("The private key used by this OIDC OP to sign the JWT. Leave this value empty to let the system generate and manage the key in the vault (recommended). "
 				+ "It may be the path to a local PEM-encoded file managed outside of the system. If a PEM-encoded base64 key is provided directly, "
-				+ "it is moved to the vault and cleared from the config.")
+				+ "it is moved to the vault and cleared from the config. This value is not written to snapshots.")
 			.format(Parameter.Format.TEXT)
+			.snapshotable(false)
 			.defaultValue(() -> Data.empty()));
 		c.declare(Security.class, new Parameter("oidc.op.storage")
 			.summary("OIDC OP storage")
@@ -329,14 +330,13 @@ public class Main extends Plugin
 			}
 			else
 			{
-				// inline key in the config: move it to the vault and wipe it from the config so that it stops
-				// being included in snapshots. The key value is preserved so that issued tokens remain valid.
+				// inline key in the config: move it to the vault, where it survives restarts encrypted, and wipe it
+				// from the config. The key value is preserved so that issued tokens remain valid.
 				Manager.of(Vault.class).set("oidc.op.jwt.private", Data.of(
 					value.asString().replaceAll("\\n", "").replace("-----BEGIN PRIVATE KEY-----", "").replace("-----END PRIVATE KEY-----", "")));
 				// re-triggers the watch -> the key is loaded from the vault
 				Manager.of(Config.class).set(Security.class, "oidc.op.jwt.private", "");
-				Manager.of(Logger.class).warning(Security.class, "The OIDC OP private key was moved from the config to the vault. "
-					+ "Snapshots taken before this point still contain the key: consider rotating it.");
+				Manager.of(Logger.class).warning(Security.class, "The OIDC OP private key was moved from the config to the vault.");
 			}
 		});
 		Manager.of(Timeout.class).watch(Common.tracker);
