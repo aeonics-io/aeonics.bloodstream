@@ -294,9 +294,11 @@ export default {
 	'snapshot.restore.success': "Snapshot restored",
 	'snapshot.restore.error': "Could not restore snapshot",
 	'snapshot.download.error': "Could not download snapshot",
+	'snapshot.download.key': "Key to encrypt the download with, to give again when uploading it.<br />Leave empty for a plain download.",
 	'snapshot.upload': "Upload",
 	'snapshot.upload.success': "Snapshot uploaded",
 	'snapshot.upload.error': "Could not upload snapshot",
+	'snapshot.upload.key': "Key the snapshot was encrypted with when it was downloaded.<br />Leave empty for a plain snapshot.",
 	
 	'storage.title': "Storage Locations",
 	'storage.explain': "In order to increase independence of components and entities, the Storage entity can be used to persist some content "
