@@ -79,8 +79,10 @@ public class Snapshots
 	private static final Endpoint.Rest.Type restore = new Endpoint.Rest() { }
 		.template()
 		.summary("Restore a snapshot")
-		.description("This endpoint starts the system snapshot restoration and returns at once: the restore stops the servers while it "
-			+ "runs, this one included, and starts them again when it is complete. A failure of the restore is logged.")
+		.description("This endpoint queues the system snapshot restoration and answers as soon as the request is accepted: it cannot "
+			+ "tell whether the restore succeeds. The restore stops the servers while it runs, this one included, and starts them "
+			+ "again when it is complete. A restore that fails (an unknown or unreadable snapshot, another restore in progress) "
+			+ "changes nothing and is logged.")
 		.add(new Parameter("name")
 			.summary("Name")
 			.description("The snapshot name.")
@@ -91,23 +93,12 @@ public class Snapshots
 		.process((params, user) ->
 		{
 			String name = params.asString("name");
-			if( Snapshot.isRestoring() ) throw new HttpException(409, "A restore is already in progress");
 			
-			// the snapshot is read once before answering, so that an unknown name (400) or a snapshot that cannot be
-			// restored (a generic error, its reason logged here only) is reported to the caller
-			try { Manager.of(Snapshot.class).download(name, null); }
-			catch(IllegalArgumentException e) { throw new HttpException(400, e.getMessage()); }
-			catch(IllegalStateException e)
-			{
-				Manager.of(Logger.class).warning(Snapshot.class, "{}", e.getMessage());
-				throw e;
-			}
-			
-			// the restore stops the servers, this one included: it starts once this answer is sent, as the shutdown does
+			// the restore stops the servers, this one included: it runs once this answer is sent, as the shutdown does
 			Manager.of(Scheduler.class).in((time) ->
 			{
 				try { Manager.of(Snapshot.class).restore(name); }
-				catch(Exception e) { Manager.of(Logger.class).warning(Snapshot.class, "{}", e.getMessage()); }
+				catch(Exception e) { Manager.of(Logger.class).warning(Snapshot.class, "Snapshot {} not restored: {}", name, e.getMessage()); }
 			}, 100);
 			return Data.map().put("success", true);
 		})
