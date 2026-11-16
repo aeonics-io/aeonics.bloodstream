@@ -258,7 +258,7 @@ public class Security
 							return false;
 					return true;
 				})
-				.forEach(t -> result.add(t.export()));
+				.forEach(t -> result.add(t.exportWithValue()));
 				
 			return result;
 		})
@@ -295,7 +295,7 @@ public class Security
 			
 			Token token = Manager.of(aeonics.manager.Security.class).generateToken(user, data.asLong("validity"), false, list);
 			
-			return Data.map().put("token", token.export());
+			return Data.map().put("token", token.exportWithValue());
 		})
 		.url("/api/security/me/token")
 		.method("POST")
@@ -356,7 +356,7 @@ public class Security
 			Token rotate = Manager.of(aeonics.manager.Security.class).generateToken(user, token.validity(), false, token.scopes().toArray(new String[0]));
 			Manager.of(aeonics.manager.Security.class).revokeToken(token);
 			
-			return Data.map().put("token", rotate.export());
+			return Data.map().put("token", rotate.exportWithValue());
 		})
 		.url("/api/security/me/token")
 		.method("PATCH")
