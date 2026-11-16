@@ -239,8 +239,9 @@ class SnapshotPage extends Page
 			self.dom.classList.add('wait');
 			Ajax.get('/api/admin/snapshot/restore/' + name).then(() =>
 			{
+				// the restore runs after the answer and restarts the servers: the page refreshes after a few seconds
 				Notify.success(Translator.get('snapshot.restore.success'));
-				self.refresh();
+				setTimeout(() => self.refresh(), 3000);
 			}, (error) =>
 			{
 				Notify.error(Translator.get('snapshot.restore.error'));
