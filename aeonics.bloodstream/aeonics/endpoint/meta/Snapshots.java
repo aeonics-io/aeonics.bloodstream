@@ -131,12 +131,18 @@ public class Snapshots
 	private static final Endpoint.Rest.Type upload = new Endpoint.Rest() { }
 		.template()
 		.summary("Uploads a snapshot")
-		.description("This endpoint uploads a snapshot on this system.")
+		.description("This endpoint uploads a snapshot on this system, as downloaded, plain or encrypted with a transfer key. "
+			+ "It is stored as this system stores its snapshots, encrypted with its own snapshot key when it has one.")
 		.add(new Parameter("zip")
 			.summary("Zip file")
 			.description("The snapshot content as a zip file.")
 			.format(Parameter.Format.OPAQUE)
 			.optional(false))
+		.add(new Parameter("key")
+			.summary("Transfer key")
+			.description("The key the snapshot was encrypted with when it was downloaded. Leave empty for a plain snapshot.")
+			.format(Parameter.Format.TEXT)
+			.optional(true))
 		.create()
 		.<Rest.Type>cast()
 		.process((params, user, request) ->
@@ -145,7 +151,7 @@ public class Snapshots
 			if( params.isMap("zip") ) zip = params.get("zip").asString("content").getBytes(StandardCharsets.ISO_8859_1);
 			else zip = params.asString("zip").getBytes(StandardCharsets.ISO_8859_1);
 
-			try { Manager.of(Snapshot.class).upload(zip); }
+			try { Manager.of(Snapshot.class).upload(zip, params.asString("key")); }
 			// a refused snapshot is explained to the uploader, any other failure is internal and answered with a 500
 			catch(IllegalArgumentException e) { throw new HttpException(400, e.getMessage()); }
 			return Data.map().put("success", true);
@@ -157,27 +163,40 @@ public class Snapshots
 	private static final Endpoint.Rest.Type download = new Endpoint.Rest() { }
 		.template()
 		.summary("Download a snapshot")
-		.description("This endpoint downloads the specified snapshot as a zip file.")
+		.description("This endpoint downloads the specified snapshot as a zip file, encrypted with the given transfer key, "
+			+ "or in plain text without one. The snapshot key of this system is never needed nor revealed.")
 		.add(new Parameter("name")
 			.summary("Name")
 			.description("The snapshot name.")
 			.format(Parameter.Format.TEXT)
 			.optional(false))
+		.add(new Parameter("key")
+			.summary("Transfer key")
+			.description("The key to encrypt the download with, to give again when uploading it. Leave empty for a plain download. "
+				+ "Short keys are weak: use a long random value.")
+			.format(Parameter.Format.TEXT)
+			.optional(true))
 		.create()
 		.<Rest.Type>cast()
 		.process((params, user) ->
 		{
 			byte[] snapshot = null;
 			// an unknown or invalid snapshot name is the caller's mistake, any other failure is internal
-			try { snapshot = Manager.of(Snapshot.class).download(params.asString("name")); }
+			try { snapshot = Manager.of(Snapshot.class).download(params.asString("name"), params.asString("key")); }
 			catch(IllegalArgumentException e) { throw new HttpException(400, e.getMessage()); }
+			catch(IllegalStateException e)
+			{
+				Manager.of(Logger.class).warning(Snapshot.class, "{}", e.getMessage());
+				throw e;
+			}
 			return Data.map()
 				.put("isHttpResponse", true)
 				.put("code", 200)
 				.put("body", new String(snapshot, StandardCharsets.ISO_8859_1))
 				.put("mime", "application/zip");
 		})
+		// the transfer key travels in the request body, never in the url
 		.url("/api/admin/snapshot/download/{name}")
-		.method("GET")
+		.method("POST")
 		;
 }

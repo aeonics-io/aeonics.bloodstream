@@ -184,17 +184,20 @@ class SnapshotPage extends Page
 	download(name)
 	{
 		var self = this;
-
-		this.dom.classList.add('wait');
-		Ajax.get('/api/admin/snapshot/download/' + encodeURIComponent(name), {responseType: 'blob'}).then((response) =>
+		Modal.prompt(Translator.get('snapshot.download.key'), Node.form(Node.input({type: 'password', name: 'value', autocomplete: 'new-password'}))).then((form) =>
 		{
-			self.dom.classList.remove('wait');
-			Node.a({href: URL.createObjectURL(response.response), download: name+".zip", target: '_blank'}).click();
-		}, (error) =>
-		{
-			Notify.error(Translator.get('snapshot.download.error'))
-			self.dom.classList.remove('wait');
-		});
+			self.dom.classList.add('wait');
+			// the transfer key travels in the request body, never in the url
+			Ajax.post('/api/admin/snapshot/download/' + encodeURIComponent(name), {data: {key: form.value.value}, responseType: 'blob'}).then((response) =>
+			{
+				self.dom.classList.remove('wait');
+				Node.a({href: URL.createObjectURL(response.response), download: name+".zip", target: '_blank'}).click();
+			}, (error) =>
+			{
+				Notify.error(Translator.get('snapshot.download.error'))
+				self.dom.classList.remove('wait');
+			});
+		}, () => {});
 	}
 
 	upload()
@@ -202,20 +205,25 @@ class SnapshotPage extends Page
 		var self = this;
 		var f = Node.form(
 		[
+			Node.input({type: 'hidden', name: 'key'}),
 			Node.input({type: 'file', accept: '.zip', name: 'zip', change: function()
 			{
 				if( !this.files[0] ) return;
 
-				self.dom.classList.add('wait');
-				Ajax.post('/api/admin/snapshot/upload', {data: f}).then((response) =>
+				Modal.prompt(Translator.get('snapshot.upload.key'), Node.form(Node.input({type: 'password', name: 'value', autocomplete: 'off'}))).then((form) =>
 				{
-					Notify.success(Translator.get('snapshot.upload.success'));
-					self.refresh();
-				}, (error) =>
-				{
-					Notify.error(Translator.get('snapshot.upload.error'));
-					self.dom.classList.remove('wait');
-				});
+					f.key.value = form.value.value;
+					self.dom.classList.add('wait');
+					Ajax.post('/api/admin/snapshot/upload', {data: f}).then((response) =>
+					{
+						Notify.success(Translator.get('snapshot.upload.success'));
+						self.refresh();
+					}, (error) =>
+					{
+						Notify.error(Translator.get('snapshot.upload.error'));
+						self.dom.classList.remove('wait');
+					});
+				}, () => {});
 			}})
 		]);
 		f.zip.click();
