@@ -7,6 +7,7 @@ import aeonics.http.Endpoint;
 import aeonics.http.HttpException;
 import aeonics.http.Endpoint.Rest;
 import aeonics.manager.Executor;
+import aeonics.manager.Logger;
 import aeonics.manager.Manager;
 import aeonics.manager.Snapshot;
 import aeonics.template.Parameter;
@@ -89,9 +90,15 @@ public class Snapshots
 		.process((params, user) ->
 		{
 			Executor.Task<Void> task = null;
-			// an unknown or invalid snapshot name is the caller's mistake, any other failure is internal
+			// an unknown or invalid snapshot name is the caller's mistake, any other failure is internal: a snapshot
+			// that cannot be restored is answered with a generic error, its reason is logged here only
 			try { task = Manager.of(Snapshot.class).restore(params.asString("name")); }
 			catch(IllegalArgumentException e) { throw new HttpException(400, e.getMessage()); }
+			catch(IllegalStateException e)
+			{
+				Manager.of(Logger.class).warning(Snapshot.class, "{}", e.getMessage());
+				throw e;
+			}
 			task.await();
 			return Data.map().put("success", true);
 		})
