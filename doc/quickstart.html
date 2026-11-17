@@ -147,15 +147,18 @@ $ systemctl start aeonics</pre>
 				<li>Finally, if a value is still not present, a default value is set</li>
 				<li>After startup, if a snapshot exists, all parameters are overwritten with the snapshot value</li>
 			</ol>
+			<p>A configuration parameter is named after its entity type and its name, separated by a double underscore, with a single
+			underscore for each dot: the parameter <code>hash.rounds</code> of <code>aeonics.manager.security</code> is
+			<code>AEONICS_MANAGER_SECURITY__HASH_ROUNDS</code>. A name without a double underscore is not a configuration parameter.</p>
 			<p>The list of startup parameters is the following:</p>
 			<ul>
-				<li><strong>AEONICS_PLUGIN_PATH</strong> : the path to the plugins directory. The default value is <code>plugins</code>.
+				<li><strong>AEONICS_PLUGIN__PATH</strong> : the path to the plugins directory. The default value is <code>plugins</code>.
 					<em>This parameter is required regardless of any snapshot as it is used before system startup.</em></li>
-				<li><strong>AEONICS_MANAGER_LOGGER_LEVEL</strong> : the default log level before loading the custom config. 
+				<li><strong>AEONICS_MANAGER_LOGGER__LEVEL</strong> : the default log level before loading the custom config. 
 					The default value is <code>700</code>.</li>
-				<li><strong>AEONICS_MANAGER_SNAPSHOT_PATH</strong> : the default path to the snapshot storage location. The default value is 
+				<li><strong>AEONICS_MANAGER_SNAPSHOT__PATH</strong> : the default path to the snapshot storage location. The default value is 
 					<code>shapshots</code>.</li>
-				<li><strong>AEONICS_MANAGER_SNAPSHOT_CURRENT</strong> : the name of the snapshot to load on startup. If not set, the latest snapshot is 
+				<li><strong>AEONICS_MANAGER_SNAPSHOT__CURRENT</strong> : the name of the snapshot to load on startup. If not set, the latest snapshot is 
 					loaded. The default value is not set.</li>
 				<li><strong>AEONICS_SECURITY_ADMIN_HASH</strong> : the unique password hash of the admin user. This parameter does not have a default
 					value. If it is not specified, it will be generated at first startup. If this parameter is provided as command line parameter, then
@@ -169,7 +172,7 @@ $ systemctl start aeonics</pre>
 					This parameter does not have a default value. If it is not specified, it will be generated at first startup. 
 					If this parameter is provided as command line parameter, then it will be cleared and the rest of the application will not 
 					have access to it. If it is set as an environement variable, then the value will be visible anywhere in the application.</li>
-				<li><strong>AEONICS_MANAGER_SECURITY_OIDCISSUER</strong> : the url prefix to connect to your instance.
+				<li><strong>AEONICS_MANAGER_SECURITY__OIDCISSUER</strong> : the url prefix to connect to your instance.
 					The default value is <code>https://localhost</code>. <em>If this parameter is misconfigured, you will not be able to login.</em>
 					You may use the IP address of the machine or a domain name and specify the port if not using standard <code>443</code>.</li>
 			</ul>
