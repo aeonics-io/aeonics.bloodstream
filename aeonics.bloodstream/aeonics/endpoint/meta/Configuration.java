@@ -45,11 +45,14 @@ public class Configuration
 				String entity = e.getKey();
 				e.getValue().entrySet().forEach((value) -> {
 					String name = value.getKey();
+					Parameter definition = Manager.of(Config.class).definition(entity, name);
+					// a parameter without a value shows its default, the value that applies
+					Data current = value.getValue() != null && !value.getValue().isNull() ? value.getValue() : definition == null ? null : definition.defaultValue();
 					configs.add(Data.map()
 						.put("entity", entity)
 						.put("name", name)
-						.put("value", value.getValue())
-						.put("definition", Manager.of(Config.class).definition(entity, name))
+						.put("value", current)
+						.put("definition", definition)
 					);
 				});
 			});
