@@ -965,7 +965,7 @@ class WorkflowPage extends Page
 
 	addLink(step_from, channel_from, step_to, channel_to)
 	{
-		if( !this.data.entities && this.data.entities.length < 2 )
+		if( !this.data.entities || this.data.entities.length < 2 )
 		{
 			Notify.warning(Translator.get('workflow.link.no_entity'));
 			return;
