@@ -28,10 +28,49 @@ public class Flows
 		// all endpoints will be added to the registry automatically
 	}
 	
+	/**
+	 * Returns the description of a step in a flow view.
+	 * @param step the step
+	 * @param x the x location of the step
+	 * @param y the y location of the step
+	 * @return the step description
+	 */
+	private static Data entity(Entity step, Data x, Data y)
+	{
+		return Data.map()
+			.put("id", step.id())
+			.put("category", step.category())
+			.put("name", step.name())
+			.put("icon", step.template().<Step.Template>cast().icon())
+			.put("summary", step.template().summary())
+			.put("description", step.template().description())
+			.put("x", x)
+			.put("y", y)
+			.put("inputs", step.template().<Step.Template>cast().inputs())
+			.put("outputs", step.template().<Step.Template>cast().outputs());
+	}
+	
+	/**
+	 * Adds the links of a step to the steps that still exist, with their channels, to a flow view.
+	 * @param step the step
+	 * @param links the links of the flow view
+	 */
+	private static void addLinks(Entity step, Data links)
+	{
+		for( Tuple<Entity, Data> o : step.relations("links") )
+		{
+			if( o.a == null ) continue;
+			links.add(Data.map()
+				.put("from", Data.map().put("id", step.id()).put("name", step.name()).put("output", o.b.get("output")))
+				.put("to", Data.map().put("id", o.a.id()).put("name", o.a.name()).put("input", o.b.get("input")))
+			);
+		}
+	}
+	
 	private static final Endpoint.Rest.Type orphan = new Endpoint.Rest() { }
 		.template()
 		.summary("Orphan entities")
-		.description("This endpoint returns a virutal flow containing all orphan entities that are not referenced in any flow. "
+		.description("This endpoint returns a virtual flow containing all orphan entities that are not referenced in any flow. "
 				+ "The ID of the virtual flow is \"" + ORPHAN_FLOW_ID + "\".")
 		.create()
 		.<Rest.Type>cast()
@@ -62,22 +101,8 @@ public class Flows
 				
 				if( !found.a )
 				{
-					entities.add(Data.map()
-						.put("id", e.id())
-						.put("category", e.category())
-						.put("name", e.name())
-						.put("icon", e.template().<Step.Template>cast().icon())
-						.put("x", 0)
-						.put("y", 0)
-					);
-					
-					for( Tuple<Entity, Data> o : e.relations("links") )
-					{
-						links.add(Data.map()
-							.put("from", Data.map().put("id", e.id()).put("name", e.name()))
-							.put("to", Data.map().put("id", o.a.id()).put("name", o.a.name()))
-						);
-					}
+					entities.add(entity(e, Data.of(0), Data.of(0)));
+					addLinks(e, links);
 				}
 			});
 			
@@ -123,27 +148,8 @@ public class Flows
 			for( Tuple<Entity, Data> t : flow.relations("steps") )
 			{
 				if( t.a == null ) continue;
-				entities.add(Data.map()
-					.put("id", t.a.id())
-					.put("category", t.a.category())
-					.put("name", t.a.name())
-					.put("icon", t.a.template().<Step.Template>cast().icon())
-					.put("summary", t.a.template().summary())
-					.put("description", t.a.template().description())
-					.put("x", t.b.get("x"))
-					.put("y", t.b.get("y"))
-					.put("inputs", t.a.template().<Step.Template>cast().inputs())
-					.put("outputs", t.a.template().<Step.Template>cast().outputs())
-				);
-				
-				for( Tuple<Entity, Data> o : t.a.relations("links") )
-				{
-					if( o.a == null ) continue;
-					links.add(Data.map()
-						.put("from", Data.map().put("id", t.a.id()).put("name", t.a.name()).put("output", o.b.get("output")))
-						.put("to", Data.map().put("id", o.a.id()).put("name", o.a.name()).put("input", o.b.get("input")))
-					);
-				}
+				entities.add(entity(t.a, t.b.get("x"), t.b.get("y")));
+				addLinks(t.a, links);
 			}
 			
 			data
