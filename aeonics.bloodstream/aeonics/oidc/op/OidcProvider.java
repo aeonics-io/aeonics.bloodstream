@@ -458,8 +458,7 @@ public class OidcProvider extends Provider
 				if( g != null && user.isMemberOf(g) ) user.removeRelation("groups", g);
 			}
 
-			// mapped attributes follow the claims: written when present, dropped when absent.
-			// the map is held by reference, so writing to it updates the user.
+			// mapped attributes follow the claims: written when present, dropped when absent, then set on the user
 			Data attributes = user.attributes();
 			if( attributes == null || !attributes.isMap() ) return;
 			for( Map.Entry<String, Data> a : attributeMapping().entrySet() )
@@ -472,6 +471,7 @@ public class OidcProvider extends Provider
 				if( value == null || value.isNull() ) attributes.remove(attribute);
 				else attributes.put(attribute, value);
 			}
+			user.parameter("attributes", attributes);
 		}
 
 		public synchronized void leave(User.Type user)
