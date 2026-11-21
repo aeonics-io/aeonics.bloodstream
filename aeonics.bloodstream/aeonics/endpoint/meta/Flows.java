@@ -140,8 +140,8 @@ public class Flows
 				{
 					if( o.a == null ) continue;
 					links.add(Data.map()
-						.put("from", Data.map().put("id", t.a.id()).put("name", t.a.name()).put("output", t.b.get("output")))
-						.put("to", Data.map().put("id", o.a.id()).put("name", o.a.name()).put("input", t.b.get("input")))
+						.put("from", Data.map().put("id", t.a.id()).put("name", t.a.name()).put("output", o.b.get("output")))
+						.put("to", Data.map().put("id", o.a.id()).put("name", o.a.name()).put("input", o.b.get("input")))
 					);
 				}
 			}
