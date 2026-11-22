@@ -144,13 +144,13 @@ class WorkflowPage extends Page
 			list.append(Node.li({dataset: {id: "10000000-ffffffffffffffff"}},
 				[
 					Node.h2([
-						Node.span({click: function() { location.href = '#workflow?flow='+this.closest('li').dataset.id; }}, safeHtml(Translator.get("wokflow.orphan.title"))),
+						Node.span({click: function() { location.href = '#workflow?flow='+this.closest('li').dataset.id; }}, safeHtml(Translator.get("workflow.orphan.title"))),
 						Node.div({className: 'actions'},
 						[
 							Node.span({click: function() { location.href = '#workflow?flow='+this.closest('li').dataset.id; }, title: Translator.get('edit')}, 'edit')
 						])
 					]),
-					Node.p(Translator.get("wokflow.orphan.explain"))
+					Node.p(Translator.get("workflow.orphan.explain"))
 				]));
 		}, (error) =>
 		{
@@ -216,7 +216,7 @@ class WorkflowPage extends Page
 		if( data.id == "10000000-ffffffffffffffff" )
 		{
 			data.size = Math.max(5, Math.ceil(Math.sqrt(data.entities.length)));
-			data.name = Translator.get("wokflow.orphan.title");
+			data.name = Translator.get("workflow.orphan.title");
 			var i = 0;
 			data.entities.forEach(e => { e.x = i % data.size; e.y = Math.floor(i / data.size); i++; });
 		}
