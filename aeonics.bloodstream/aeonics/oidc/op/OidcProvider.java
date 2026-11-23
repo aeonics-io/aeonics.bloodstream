@@ -312,7 +312,7 @@ public class OidcProvider extends Provider
 		public boolean supports(String user)
 		{
 			if( user == null ) return false;
-			return supports(Registry.of(User.class).<User.Type>get(user));
+			return supports(Registry.of(User.class).<User.Type>get(user.strip()));
 		}
 
 		public boolean supports(User.Type user)
