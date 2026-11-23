@@ -319,7 +319,10 @@ public class Endpoints
 
 				// if we arrive here, it means the JWT from the relying party was successful
 				// so we automatically join the response user to our provider
-				user = op.join(claims, null);
+				// a sign-in whose login already names another account is refused: its owner must link this provider from that account
+				try { user = op.join(claims, null); }
+				catch(IllegalStateException e) { return redirectClientError(relayState, "account_exists"); }
+				catch(IllegalArgumentException e) { return redirectClientError(relayState, "invalid_token"); }
 				if( user == null || user == User.ANONYMOUS ) return redirectClientError(relayState, "invalid_token");
 
 				// a deactivated user is denied before any token is issued, regardless of a valid external login
