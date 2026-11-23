@@ -16,6 +16,7 @@ export default {
 	'error.class.invalid_code': "Invalid intermediate security code.",
 	'error.class.invalid_token': "Invalid token.",
 	'error.class.access_denied': "Access denied.",
+	'error.class.account_exists': "An account already uses this login. Please sign in with the method that account uses.",
 	'error.class.invalid_scope': "Requested access is not acceptable.",
 	'error.class.unsupported_response_type': "Authentication method not supported.",
 	'error.class.invalid_request': "Invalid parameters.",

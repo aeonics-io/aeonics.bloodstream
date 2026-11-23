@@ -205,16 +205,14 @@ public class OidcProvider extends Provider
 		 * bound to a local user id, defaulting to {@code sub}.
 		 *
 		 * <p><b>Caution:</b> changing this on a provider that already has joined users invalidates their
-		 * bindings. The next login falls back to matching on user id and login (see {@link #join(Data, User.Type)})
-		 * and binds the new subject value alongside the old one; a user whose login also changed in the meantime
-		 * ends up as a duplicate account.</p>
+		 * bindings: their next sign-in is no longer linked to their account (see {@link #join(Data, User.Type)}). It is
+		 * refused while their login is the name of that account, otherwise it creates a new account.</p>
 		 * @return the subject claim name
 		 */
 		public String subjectClaim() { String c = valueOf("subject_claim").asString(); return c.isBlank() ? "sub" : c; }
 
 		/**
-		 * The name of the claim used as the login of a user created by this provider, and to match an existing
-		 * local user whose subject is not bound yet, defaulting to {@code email}.
+		 * The name of the claim used as the login of a user created by this provider, defaulting to {@code email}.
 		 * @return the login claim name
 		 */
 		public String loginClaim() { String c = valueOf("login_claim").asString(); return c.isBlank() ? "email" : c; }
@@ -340,6 +338,17 @@ public class OidcProvider extends Provider
 			return null;
 		}
 		
+		/**
+		 * Binds the verified claims of a sign-in to a user. Only a subject this provider already bound links an existing
+		 * user: the claims are written by the identity provider, so it never chooses an account by a local id, a login
+		 * or an email. Without such a binding, the given existing user is bound (an explicit link by its owner), or a
+		 * new user is created, named after the login claim, or the subject when there is none.
+		 * @param context the verified claims
+		 * @param existing the user that links this provider, or null for a sign-in
+		 * @return the bound user, or null if the claims are not for this provider, expired or without a subject
+		 * @throws IllegalStateException if the login of a new user is already the name of another account, or the
+		 * subject is already bound to another account than the given one
+		 */
 		public synchronized User.Type join(Data context, User.Type existing)
 		{
 			if( context == null || !context.isMap() || !context.asString("iss").equals(issuer()) ) return null;
@@ -350,25 +359,15 @@ public class OidcProvider extends Provider
 			String login = context.asString(loginClaim());
 			String name = context.asString(nameClaim());
 			
-			// check for clash
-			if( existing == null )
-			{
-				// canonical match: the sub is already bound to a user id in the vault. This survives a
-				// login/email change at the provider, so it must be checked before the fuzzier fallbacks
-				// below, otherwise a changed email would spawn a duplicate user.
-				Data reverse = Manager.of(Vault.class).get(Manager.of(Security.class).hash(id() + "." + sub), this);
-				User.Type user = (reverse != null && !reverse.isEmpty())
-					? Registry.of(User.class).get((u) -> reverse.asString("user").equals(u.id()))
-					: null;
-				// then check by id using sub
-				if( user == null ) user = Registry.of(User.class).get((u) -> sub.equals(u.id()));
-				// then check on login using email
-				if( user == null ) user = Registry.of(User.class).get((u) -> login.equals(u.name()));
-				// then check on login using sub
-				if( user == null ) user = Registry.of(User.class).get((u) -> sub.equals(u.name()));
-
-				if( user != null ) existing = user;
-			}
+			// only a subject already bound by this provider links an existing user: the claims are written by the
+			// identity provider, so matching a local id, login or email would let it choose the account
+			Data reverse = Manager.of(Vault.class).get(Manager.of(Security.class).hash(id() + "." + sub), this);
+			User.Type bound = reverse == null || reverse.isEmpty() ? null
+				: Registry.of(User.class).get((u) -> reverse.asString("user").equals(u.id()));
+			if( existing == null ) existing = bound;
+			// a subject bound to an account is never moved to another one
+			else if( bound != null && bound != existing )
+				throw new IllegalStateException("This sign-in is already bound to another account");
 			
 			if( existing != null )
 			{
@@ -388,13 +387,26 @@ public class OidcProvider extends Provider
 			}
 			else
 			{
-				// create user
-				// the name of the user is its login, refused when another user has it
-				existing = Factory.of(User.class).get(User.class).create(Data.map()
-					.put("name", login.isBlank() ? sub : login)
-					.put("parameters", Data.map()
-						.put("display_name", name.isBlank() ? null : name)
-						.put("active", true)));
+				// create the user, named after its login: a sign-in whose login is the name of another user is refused,
+				// that account must link this provider explicitly
+				String candidate = (login.isBlank() ? sub : login).strip();
+				if( Registry.of(User.class).get(candidate) != null )
+					throw new IllegalStateException("An account already has the login " + candidate);
+				try
+				{
+					existing = Factory.of(User.class).get(User.class).create(Data.map()
+						.put("name", candidate)
+						.put("parameters", Data.map()
+							.put("display_name", name.isBlank() ? null : name)
+							.put("active", true)));
+				}
+				catch(IllegalArgumentException e)
+				{
+					// the login was taken in the meantime: the same refusal as above
+					if( Registry.of(User.class).get(candidate) != null )
+						throw new IllegalStateException("An account already has the login " + candidate);
+					throw e;
+				}
 				// bind him
 				privateData(existing, Data.map().put(BOUND_SUBJECTS, Data.list().add(sub)));
 				// reverse bind
@@ -503,7 +515,7 @@ public class OidcProvider extends Provider
 	{
 		return super.template()
 			.summary("OIDC Identity Provider")
-			.description("Delegates the authentication to an OIDC Identity Provider through its login redirect. On the first login, the user is matched to an existing account or created.")
+			.description("Delegates the authentication to an OIDC Identity Provider through its login redirect. On the first login, a user is created and bound to this provider. A sign-in whose login is already the login of another account is refused: that account must link this provider.")
 			.add(new Parameter("wellknown")
 				.summary("Well known OpenID Configuration URL")
 				.description("The full URL to the /.well-known/openid-configuration file.")
@@ -534,13 +546,13 @@ public class OidcProvider extends Provider
 			.add(new Parameter("subject_claim")
 				.summary("Subject claim")
 				.description("The name of the claim (in the id_token or userinfo) that permanently identifies the user at the provider and is bound to a local user. Defaults to 'sub'. "
-					+ "Caution: changing this on a provider that already has users invalidates their existing bindings, and the next login falls back to matching on user id and login.")
+					+ "Caution: changing this on a provider that already has users invalidates their existing bindings: their next sign-in is no longer linked to their account. It is refused while their login is the name of that account, otherwise it creates a new account.")
 				.format(Parameter.Format.TEXT)
 				.optional(true)
 				.defaultValue("sub"))
 			.add(new Parameter("login_claim")
 				.summary("Login claim")
-				.description("The name of the claim used as the login of users created by this provider, and to match an existing local user whose subject is not bound yet. Defaults to 'email'.")
+				.description("The name of the claim used as the login of users created by this provider. Defaults to 'email'.")
 				.format(Parameter.Format.TEXT)
 				.optional(true)
 				.defaultValue("email"))
