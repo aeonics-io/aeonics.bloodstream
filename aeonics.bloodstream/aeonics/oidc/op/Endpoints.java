@@ -39,8 +39,8 @@ public class Endpoints
 
 	private static String findUserIdByLogin(String login)
 	{
-		// the login is the name of the user
-		User.Type user = Registry.of(User.class).get(login);
+		// the login is the name of the user, trimmed like the local provider does
+		User.Type user = login == null ? null : Registry.of(User.class).get(login.strip());
 		return user == null ? null : user.id();
 	}
 

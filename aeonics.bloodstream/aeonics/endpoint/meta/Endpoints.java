@@ -418,7 +418,10 @@ public class Endpoints
 			if( t == null )
 				throw new HttpException(422, "Unknown entity template");
 			
-			Entity e = t.create(parameters.get("data"));
+			// an input the template refuses is a caller error
+			Entity e;
+			try { e = t.create(parameters.get("data")); }
+			catch(IllegalArgumentException x) { throw new HttpException(400, x.getMessage()); }
 			return Data.map().put("id", e.id());
 		})
 		.url(ROOT + "entity/{category}/{type}")
@@ -460,7 +463,9 @@ public class Endpoints
 			if( !parameters.isMap("data") )
 				throw new HttpException(422, "Input data must be a json object");
 			
-			Factory.of(e).update(parameters.get("data"), e);
+			// an input the template refuses is a caller error
+			try { Factory.of(e).update(parameters.get("data"), e); }
+			catch(IllegalArgumentException x) { throw new HttpException(400, x.getMessage()); }
 			return null; 
 		})
 		.url(ROOT + "entity/{category}/{id}")
