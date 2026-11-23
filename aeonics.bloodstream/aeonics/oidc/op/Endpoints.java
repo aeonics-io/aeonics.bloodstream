@@ -39,10 +39,9 @@ public class Endpoints
 
 	private static String findUserIdByLogin(String login)
 	{
-		if( login == null || login.isBlank() ) return null;
-		for( User.Type u : Registry.of(User.class) )
-			if( login.equals(u.login()) ) return u.id();
-		return null;
+		// the login is the name of the user
+		User.Type user = Registry.of(User.class).get(login);
+		return user == null ? null : user.id();
 	}
 
 	/**
@@ -100,7 +99,8 @@ public class Endpoints
 			.put("exp", System.currentTimeMillis()/1000 + Common.OP_ID_TOKEN_TTL)
 			.put("iat", System.currentTimeMillis()/1000)
 			.put("acr", "0")
-			.put("name", user.name());
+			.put("name", user.displayName())
+			.put("preferred_username", user.name());
 		
 		if( token != null && !token.isBlank() )
 		{
@@ -225,7 +225,7 @@ public class Endpoints
 				// JSON array containing a list of the PKCE code challenge methods supported by this authorization server
 				.put("code_challenge_methods_supported", Data.list().add("S256").add("plain"))
 				// JSON array containing a list of the Claim Names of the Claims that the OpenID Provider MAY be able to supply values for
-				.put("claims_supported", Data.list().add("name"))
+				.put("claims_supported", Data.list().add("name").add("preferred_username"))
 				;
 		})
 		.url("/.well-known/openid-configuration")
@@ -680,7 +680,7 @@ public class Endpoints
 				if( data.containsKey("signin_token") )
 					info.put("signin_token", data.get("signin_token"));
 				if( data.containsKey("user") )
-					info.put("user_id", user.id()).put("user_name", user.name()).put("user_login", user.login());
+					info.put("user_id", user.id()).put("user_name", user.displayName()).put("user_login", user.name());
 			}
 			
 			return info;
@@ -723,7 +723,8 @@ public class Endpoints
 			
 			return Data.map()
 				.put("sub", user.id())
-				.put("name", user.name())
+				.put("name", user.displayName())
+				.put("preferred_username", user.name())
 				;
 		}
 	}
@@ -763,7 +764,7 @@ public class Endpoints
 			
 			return Data.map()
 				.put("id", t.user().id())
-				.put("name", t.user().name())
+				.put("name", t.user().displayName())
 				.put("expire", t.notAfter())
 				;
 		}
