@@ -15,6 +15,7 @@ import aeonics.http.Endpoint;
 import aeonics.http.HttpException;
 import aeonics.manager.Manager;
 import aeonics.oidc.TOTP;
+import aeonics.template.Factory;
 import aeonics.template.Parameter;
 import aeonics.util.Json;
 import aeonics.util.StringUtils;
@@ -64,8 +65,8 @@ public class Security
 			
 			return Data.map()
 				.put("id", user.id())
-				.put("name", user.name())
-				.put("login", user.login())
+				.put("name", user.displayName())
+				.put("login", user.name())
 				.put("active", user.active())
 				.put("attributes", user.valueOf("attributes"))
 				.put("anonymous", user == User.ANONYMOUS)
@@ -128,7 +129,8 @@ public class Security
 				.put("allowed", allowed)
 				.put("granted", granted)
 				.put("id", user.id())
-				.put("name", user.name())
+				.put("name", user.displayName())
+				.put("login", user.name())
 				.put("anonymous", user == User.ANONYMOUS);
 		})
 		.url("/api/security/check")
@@ -158,7 +160,7 @@ public class Security
 
 			// verify current password, throttled like a login so a stolen token cannot brute force it
 			if( Manager.of(aeonics.manager.Security.class).isLocked(user.id()) ) throw new HttpException(429, "Too many attempts");
-			User.Type check = provider.authenticate(Data.map().put("username", user.login()).put("password", data.asString("current_password")));
+			User.Type check = provider.authenticate(Data.map().put("username", user.name()).put("password", data.asString("current_password")));
 			if( check == null || !check.id().equals(user.id()) )
 			{
 				Manager.of(aeonics.manager.Security.class).recordFailedAuthentication(user.id());
@@ -168,7 +170,7 @@ public class Security
 
 			// leave and rejoin
 			provider.leave(user);
-			provider.join(Data.map().put("password", data.asString("password")).put("username", user.login()), user);
+			provider.join(Data.map().put("password", data.asString("password")).put("username", user.name()), user);
 			
 			// invalidate all tokens
 			Manager.of(aeonics.manager.Security.class).clearTokens(user);
@@ -182,9 +184,9 @@ public class Security
 	private static final Endpoint.Rest.Type selfName = new Endpoint.Rest() { }
 		.template()
 		.summary("Update user")
-		.description("This endpoint can be used to change the current user display name. In case of duplicates, an error is returned.")
+		.description("This endpoint can be used to change the current user display name. Display names may repeat.")
 		.add(new Parameter("name")
-			.summary("Name")
+			.summary("Display name")
 			.description("The new user display name")
 			.format(Parameter.Format.TEXT)
 			.max(200).min(1)
@@ -193,10 +195,7 @@ public class Security
 		.<Rest.Type>cast()
 		.process((data, user) ->
 		{
-			if( Registry.of(User.class).get(data.asString("name")) != null )
-				throw new HttpException(400, "Duplicate user display name");
-			
-			user.name(data.asString("name"));
+			Factory.of(User.class).get(User.class).update(Data.map().put("parameters", Data.map().put("display_name", data.asString("name"))), user);
 			
 			return Data.map().put("success", true);
 		})

@@ -312,7 +312,7 @@ public class OidcProvider extends Provider
 		public boolean supports(String user)
 		{
 			if( user == null ) return false;
-			return supports(Registry.of(User.class).get((x) -> user.equals(x.login())));
+			return supports(Registry.of(User.class).<User.Type>get(user));
 		}
 
 		public boolean supports(User.Type user)
@@ -363,9 +363,9 @@ public class OidcProvider extends Provider
 				// then check by id using sub
 				if( user == null ) user = Registry.of(User.class).get((u) -> sub.equals(u.id()));
 				// then check on login using email
-				if( user == null ) user = Registry.of(User.class).get((u) -> login.equals(u.login()));
+				if( user == null ) user = Registry.of(User.class).get((u) -> login.equals(u.name()));
 				// then check on login using sub
-				if( user == null ) user = Registry.of(User.class).get((u) -> sub.equals(u.login()));
+				if( user == null ) user = Registry.of(User.class).get((u) -> sub.equals(u.name()));
 
 				if( user != null ) existing = user;
 			}
@@ -389,10 +389,12 @@ public class OidcProvider extends Provider
 			else
 			{
 				// create user
-				existing = Factory.of(User.class).get(User.class).create(Data.map().put("parameters", Data.map()
-					.put("login", login.isBlank() ? sub : login)
-					.put("active", true)))
-					.name(name.isBlank() ? login.isBlank() ? sub : login : name);
+				// the name of the user is its login, refused when another user has it
+				existing = Factory.of(User.class).get(User.class).create(Data.map()
+					.put("name", login.isBlank() ? sub : login)
+					.put("parameters", Data.map()
+						.put("display_name", name.isBlank() ? null : name)
+						.put("active", true)));
 				// bind him
 				privateData(existing, Data.map().put(BOUND_SUBJECTS, Data.list().add(sub)));
 				// reverse bind
