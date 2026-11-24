@@ -97,6 +97,32 @@ public class Endpoints
 	}
 
 	/**
+	 * Delivers a one-time code to the redirect_uri of the PKCE app of a sign-in: the code keeps the given entry, with the
+	 * app and PKCE challenge of the sign-in, until the app redeems it at /oidc/token
+	 * @param relayState the sign-in state
+	 * @param entry what the code gives: the token of a sign-in, or the claims of a link
+	 * @return the redirect data
+	 */
+	private static Data redirectAppCode(Data relayState, Data entry)
+	{
+		String appCode = Manager.of(Security.class).randomHash();
+		Common.AppCode.put(appCode, entry
+			.put("client", relayState.asString("app_client"))
+			.put("redirect_uri", relayState.asString("app_redirect"))
+			.put("code_challenge", relayState.asString("code_challenge"))
+			.put("code_challenge_method", relayState.asString("code_challenge_method"))
+			.put("_time", System.currentTimeMillis()));
+
+		String redirect = relayState.asString("app_redirect");
+		String location = redirect
+			+ (redirect.indexOf('?') < 0 ? "?" : "&")
+			+ "code=" + appCode;
+		if( !relayState.isEmpty("app_state") )
+			location += "&state=" + URLEncoder.encode(relayState.asString("app_state"), StandardCharsets.UTF_8);
+		return redirectResponse(location);
+	}
+	
+	/**
 	 * Surfaces an error back to the initiating client once the relay state is recovered.
 	 * PKCE clients receive an OAuth-style error on their registered redirect_uri; cookie-path
 	 * clients are sent back to their origin with an oidc_error marker.
@@ -165,6 +191,20 @@ public class Endpoints
 				Data relayState = Data.map()
 					.put("provider", provider)
 					.put("_time", System.currentTimeMillis());
+				
+				// a link ticket, obtained by a signed-in user, binds this sign-in to that user instead of signing in. Only
+				// the PKCE path carries it: the binding waits for the code to be redeemed by the session that asked for it
+				String link = params.asString("link");
+				if( !link.isBlank() )
+				{
+					String challenge = params.asString("code_challenge");
+					if( challenge == null || challenge.isBlank() ) return redirectError("invalid_request", "A link requires PKCE");
+					Data ticket = link.startsWith(Common.LINK_TICKET_PREFIX) ? Common.Code.remove(link) : null;
+					if( ticket == null || !ticket.asString("provider").equals(p.id())
+						|| ticket.asLong("_time") + Common.OP_AUTH_CODE_TTL * 1000 < System.currentTimeMillis() )
+						return redirectError("invalid_state", "Invalid or expired link ticket");
+					relayState.put("link_user", ticket.asString("link_user")).put("link_token", ticket.asString("link_token"));
+				}
 
 				String challenge = params.asString("code_challenge");
 				if( challenge != null && !challenge.isBlank() )
@@ -249,6 +289,11 @@ public class Endpoints
 			.description("Opaque value echoed back to the app redirect_uri for CSRF/correlation on the app side.")
 			.optional(true).defaultValue("")
 			.format(Parameter.Format.TEXT))
+		.add(new Parameter("link")
+			.summary("The link ticket")
+			.description("A one-time ticket from /api/security/me/link: the sign-in is bound to the user that obtained it instead of signing in.")
+			.optional(true).defaultValue("")
+			.format(Parameter.Format.TEXT))
 		.create()
 		.<Endpoint.Rest.Type>cast()
 		.url("/oidc/login")
@@ -317,9 +362,21 @@ public class Endpoints
 				// id_token, so complete them from the userinfo endpoint before anything reads them
 				Data claims = op.claims(jwt, response.asString("access_token"));
 
+				// a link binds nothing yet: the verified claims wait with a one-time code, and the binding is made when the
+				// session that asked for the link redeems it with its PKCE verifier and its token
+				if( !relayState.isEmpty("link_user") )
+				{
+					if( relayState.isEmpty("app_client") ) return redirectClientError(relayState, "invalid_request");
+					return redirectAppCode(relayState, Data.map()
+						.put("link_user", relayState.asString("link_user"))
+						.put("link_token", relayState.asString("link_token"))
+						.put("provider", op.id())
+						.put("claims", claims));
+				}
+				
 				// if we arrive here, it means the JWT from the relying party was successful
-				// so we automatically join the response user to our provider
-				// a sign-in whose login already names another account is refused: its owner must link this provider from that account
+				// so we automatically join the response user to our provider; a sign-in whose login already names
+				// another account is refused: its owner must link this provider from that account
 				try { user = op.join(claims, null); }
 				catch(IllegalStateException e) { return redirectClientError(relayState, "account_exists"); }
 				catch(IllegalArgumentException e) { return redirectClientError(relayState, "invalid_token"); }
@@ -338,27 +395,10 @@ public class Endpoints
 				else
 					token = Manager.of(Security.class).generateToken(user, op.accessTokenTtl() * 1000L, true, "topic", "http").value();
 
+				// PKCE path: deliver a one-time code to the registered redirect_uri; the app
+				// exchanges it for the token at /oidc/token, so the token never transits the url
 				if( !relayState.isEmpty("app_client") )
-				{
-					// PKCE path: deliver a one-time code to the registered redirect_uri; the app
-					// exchanges it for the token at /oidc/token, so the token never transits the url
-					String appCode = Manager.of(Security.class).randomHash();
-					Common.AppCode.put(appCode, Data.map()
-						.put("token", token)
-						.put("client", relayState.asString("app_client"))
-						.put("redirect_uri", relayState.asString("app_redirect"))
-						.put("code_challenge", relayState.asString("code_challenge"))
-						.put("code_challenge_method", relayState.asString("code_challenge_method"))
-						.put("_time", System.currentTimeMillis()));
-
-					String redirect = relayState.asString("app_redirect");
-					String location = redirect
-						+ (redirect.indexOf('?') < 0 ? "?" : "&")
-						+ "code=" + appCode;
-					if( !relayState.isEmpty("app_state") )
-						location += "&state=" + URLEncoder.encode(relayState.asString("app_state"), StandardCharsets.UTF_8);
-					return redirectResponse(location);
-				}
+					return redirectAppCode(relayState, Data.map().put("token", token));
 
 				// cookie path: deliver the token to the trusted origin that initiated the login
 				String referer = relayState.asString("referer");
@@ -459,6 +499,35 @@ public class Endpoints
 			if( !ok )
 				throw new HttpException(400, Data.map().put("error", "invalid_grant").put("error_description", "Invalid code_verifier"));
 
+			// a link is made only for the session that asked for it: the same user, presenting the same token
+			if( !data.isEmpty("link_user") )
+			{
+				String bearer = Common.bearerHash(request);
+				if( user == null || !user.id().equals(data.asString("link_user")) || bearer == null
+					|| !bearer.equals(data.asString("link_token")) )
+					throw new HttpException(400, Data.map().put("error", "invalid_grant").put("error_description", "The link must be completed by the session that started it"));
+				if( !user.active() )
+					throw new HttpException(400, Data.map().put("error", "access_denied").put("error_description", "Inactive user"));
+				Provider.Type provider = Registry.of(Provider.class).get(data.asString("provider"));
+				if( !(provider instanceof OidcProvider.Type) || !provider.active() )
+					throw new HttpException(400, Data.map().put("error", "invalid_grant").put("error_description", "Unknown external provider"));
+				User.Type bound;
+				try { bound = ((OidcProvider.Type) provider).join(data.get("claims"), user); }
+				catch(IllegalStateException e)
+				{
+					throw new HttpException(400, Data.map().put("error", "already_linked").put("error_description", "This sign-in is already bound to another account"));
+				}
+				catch(RuntimeException e)
+				{
+					Manager.of(Logger.class).info(OidcProvider.class, e);
+					throw new HttpException(400, Data.map().put("error", "invalid_grant").put("error_description", "Invalid or expired sign-in"));
+				}
+				// the claims are checked again when they are bound: expired or foreign claims bind nothing
+				if( bound != user )
+					throw new HttpException(400, Data.map().put("error", "invalid_grant").put("error_description", "Invalid or expired sign-in"));
+				return Data.map().put("linked", true);
+			}
+
 			return Data.map()
 				.put("access_token", data.asString("token"))
 				.put("token_type", "bearer")
@@ -471,7 +540,9 @@ public class Endpoints
 		.creator(token_::new)
 		.template()
 		.summary("Exchange a PKCE authorization code for a token.")
-		.description("Redeems a one-time authorization code issued to a registered public client for the associated access token, validating the PKCE code_verifier. No client secret is required.")
+		.description("Redeems a one-time authorization code issued to a registered public client for the associated access token, validating the PKCE code_verifier. No client secret is required. "
+			+ "The code of a link sign-in returns {linked: true} instead of a token: it must be redeemed with the bearer token that asked for the link, and binds the external sign-in to that user. "
+			+ "When that external sign-in is already bound to another account, the error is already_linked.")
 		.add(new Parameter("client_id")
 			.summary("The app client id")
 			.description("The id of the registered application redeeming the code.")

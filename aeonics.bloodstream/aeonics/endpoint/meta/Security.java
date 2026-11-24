@@ -13,8 +13,11 @@ import aeonics.entity.security.Token;
 import aeonics.entity.security.User;
 import aeonics.http.Endpoint;
 import aeonics.http.HttpException;
+import aeonics.manager.Config;
 import aeonics.manager.Manager;
+import aeonics.oidc.Common;
 import aeonics.oidc.TOTP;
+import aeonics.oidc.op.OidcProvider;
 import aeonics.template.Factory;
 import aeonics.template.Parameter;
 import aeonics.util.Json;
@@ -72,10 +75,115 @@ public class Security
 				.put("anonymous", user == User.ANONYMOUS)
 				.put("groups", groups)
 				.put("roles", roles)
-				.put("mfa", StreamSupport.stream(Registry.of(Multifactor.class).spliterator(), false).anyMatch(m -> m.enrolled(user)));
+				.put("mfa", StreamSupport.stream(Registry.of(Multifactor.class).spliterator(), false).anyMatch(m -> m.enrolled(user)))
+				.put("providers", providers(user));
 		})
 		.url("/api/security/me")
 		.method("GET")
+		;
+	
+	/**
+	 * Lists the active providers a user can sign in with
+	 * @param user the user
+	 * @return the list of providers, each with its id, name and type: <code>local</code>, <code>oidc</code> or <code>other</code>
+	 */
+	private static Data providers(User.Type user)
+	{
+		Data list = Data.list();
+		if( user == null || user == User.ANONYMOUS ) return list;
+		for( Provider.Type p : Registry.of(Provider.class) )
+		{
+			if( !p.active() || !p.supports(user) ) continue;
+			list.add(Data.map().put("id", p.id()).put("name", p.name())
+				.put("type", Common.providerType(p)));
+		}
+		return list;
+	}
+	
+	/**
+	 * Returns whether a provider is the local sign-in provider, through which the platform signs its own users in:
+	 * every user signing in there is bound to it, so it is never linked nor unlinked by hand
+	 * @param provider the provider
+	 * @return true if it is the local sign-in provider
+	 */
+	private static boolean isLocalSignIn(Provider.Type provider)
+	{
+		return provider.id().equals(Manager.of(Config.class).get(aeonics.manager.Security.class, "local.provider").asString());
+	}
+	
+	private static final Endpoint.Rest.Type selfLink = new Endpoint.Rest() { }
+		.template()
+		.summary("Link an external provider")
+		.description("This endpoint starts linking an external sign-in provider to the current user. It returns a one-time ticket "
+			+ "to pass as the link parameter of a PKCE provider sign-in (/oidc/login). The binding is made only when the code of that "
+			+ "sign-in is redeemed at /oidc/token with its PKCE verifier and the same bearer token that asked for the ticket. "
+			+ "The ticket expires with the sign-in requests.")
+		.add(new Parameter("provider")
+			.summary("Provider")
+			.description("The id of the external provider to link")
+			.format(Parameter.Format.TEXT)
+			.rule(Parameter.Rule.ID)
+			.optional(false))
+		.create()
+		.<Rest.Type>cast()
+		.process((data, user, request) ->
+		{
+			// the link is tied to the token that asks for it: only that session can complete it
+			String token = Common.bearerHash(request);
+			if( user == null || user == User.ANONYMOUS || token == null ) throw new HttpException(401);
+			
+			Provider.Type provider = Registry.of(Provider.class).get(data.asString("provider"));
+			if( !(provider instanceof OidcProvider.Type) || !provider.active() ) throw new HttpException(400, "Unknown external provider");
+			if( isLocalSignIn(provider) ) throw new HttpException(400, "The local sign-in provider is not linked");
+			if( provider.supports(user) ) throw new HttpException(400, "This provider is already linked");
+			if( Common.Code.count() > Manager.of(Config.class).get(aeonics.manager.Security.class, "oidc.op.auth_code.max").asInt() )
+				throw new HttpException(429, "Too many pending requests");
+			
+			// the ticket ties the sign-in that follows to this user: one use, and it expires with the sign-in requests
+			String ticket = Common.LINK_TICKET_PREFIX + Manager.of(aeonics.manager.Security.class).randomHash();
+			Common.Code.put(ticket, Data.map()
+				.put("link_user", user.id())
+				.put("link_token", token)
+				.put("provider", provider.id())
+				.put("_time", System.currentTimeMillis()));
+			
+			return Data.map().put("ticket", ticket);
+		})
+		.url("/api/security/me/link")
+		.method("POST")
+		;
+	
+	private static final Endpoint.Rest.Type selfUnlink = new Endpoint.Rest() { }
+		.template()
+		.summary("Unlink an external provider")
+		.description("This endpoint removes every binding of an external sign-in provider from the current user. "
+			+ "It is refused when that provider is the only active way for the user to sign in, and for the local sign-in provider.")
+		.add(new Parameter("provider")
+			.summary("Provider")
+			.description("The id of the external provider to unlink")
+			.format(Parameter.Format.TEXT)
+			.rule(Parameter.Rule.ID)
+			.optional(false))
+		.create()
+		.<Rest.Type>cast()
+		.process((data, user) ->
+		{
+			if( user == null || user == User.ANONYMOUS ) throw new HttpException(401);
+			
+			Provider.Type provider = Registry.of(Provider.class).get(data.asString("provider"));
+			if( !(provider instanceof OidcProvider.Type) || !provider.supports(user) ) throw new HttpException(400, "This provider is not linked");
+			if( isLocalSignIn(provider) ) throw new HttpException(400, "The local sign-in provider is not unlinked");
+			
+			boolean other = false;
+			for( Provider.Type p : Registry.of(Provider.class) )
+				if( p != provider && p.active() && p.supports(user) ) other = true;
+			if( !other ) throw new HttpException(400, "This provider is the only way to sign in");
+			
+			provider.leave(user);
+			return Data.map().put("success", true);
+		})
+		.url("/api/security/me/link")
+		.method("DELETE")
 		;
 	
 	private static final Endpoint.Rest.Type logout = new Endpoint.Rest() { }

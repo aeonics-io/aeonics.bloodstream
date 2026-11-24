@@ -9,12 +9,16 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 import aeonics.data.Data;
+import aeonics.entity.Message;
 import aeonics.entity.Registry;
 import aeonics.entity.Storage;
 import aeonics.manager.Config;
 import aeonics.manager.Manager;
 import aeonics.manager.Security;
 import aeonics.manager.Timeout.Tracker;
+import aeonics.entity.security.Provider;
+import aeonics.entity.security.Token;
+import aeonics.oidc.op.OidcProvider;
 import aeonics.util.Json;
 
 public class Common
@@ -69,6 +73,37 @@ public class Common
 	 * lifetime validity of the authentication flow in seconds
 	 */
 	public static long OP_AUTH_CODE_TTL = 180;
+	
+	/**
+	 * The prefix of a ticket that links an external sign-in to a signed-in user, kept with the pending sign-in requests
+	 */
+	public static final String LINK_TICKET_PREFIX = "link-";
+	
+	/**
+	 * Returns the hash of the bearer token a request is authenticated with, so that a link can be tied to that
+	 * session without keeping the token itself
+	 * @param request the request
+	 * @return the hash of the token value, or null when the request carries no token
+	 */
+	public static String bearerHash(Message request)
+	{
+		Object token = request == null ? null : request.metadata().get("token").get();
+		if( !(token instanceof Token) ) return null;
+		return Manager.of(Security.class).hash(((Token) token).value());
+	}
+	
+	/**
+	 * Returns the kind of a sign-in provider as shown to people: <code>local</code> for the password provider,
+	 * <code>oidc</code> for an external OpenID provider, <code>other</code> otherwise
+	 * @param provider the provider
+	 * @return the kind of provider
+	 */
+	public static String providerType(Provider.Type provider)
+	{
+		if( provider instanceof Provider.Local.Type ) return "local";
+		if( provider instanceof OidcProvider.Type ) return "oidc";
+		return "other";
+	}
 	
 	/**
 	 * maximum number of unfinished pending authentication requests
