@@ -2,6 +2,7 @@ package aeonics.oidc.rp;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.security.PublicKey;
 import java.security.Signature;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
@@ -160,15 +161,28 @@ public class Endpoints
 		Data header = Json.decode(new String(Base64.getUrlDecoder().decode(parts[0].getBytes()), StandardCharsets.UTF_8));
 		
 		if( !header.asString("alg").equals("RS256") ) throw new RuntimeException("Unsupported JWT alg : " + header.asString("alg"));
+		Data payload = Json.decode(new String(Base64.getUrlDecoder().decode(parts[1]), StandardCharsets.UTF_8));
+		
+		// a token that names the platform issuer is verified with the platform key only: the issuer and the keys of a
+		// provider both come from its own discovery document, so any provider could otherwise claim to be the platform
+		PublicKey key;
+		if( Common.OP_ISSUER_URL.equals(payload.asString("iss")) )
+		{
+			key = Common.OP_PUBLIC_KEY;
+			if( key == null ) throw new SecurityException("The platform key is not available");
+		}
+		else
+			key = provider.publicKey(header.asString("kid"));
+		
 		Signature signature = Signature.getInstance("SHA256withRSA");
-		signature.initVerify(provider.publicKey(header.asString("kid")));
+		signature.initVerify(key);
 		signature.update(jwt.getBytes(), 0, sigoffset);
 		
 		byte[] sig = Base64.getUrlDecoder().decode(parts[2]);
 		if( !signature.verify(sig) )
 			throw new SecurityException("Invalid JWT signature");
 		
-		return Json.decode(new String(Base64.getUrlDecoder().decode(parts[1]), StandardCharsets.UTF_8));
+		return payload;
 	}
 	
 	private static class login_ extends Endpoint.Rest.Type
