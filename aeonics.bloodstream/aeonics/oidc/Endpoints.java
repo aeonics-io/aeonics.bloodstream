@@ -70,7 +70,8 @@ public class Endpoints
 					list.add(Data.map()
 						.put("id", p.id())
 						.put("name", p.name())
-						.put("login_redirect", p instanceof Provider.Remote ? ((Provider.Remote)p).loginPageRedirectUrl() : null));
+						.put("login_redirect", p instanceof Provider.Remote ? ((Provider.Remote)p).loginPageRedirectUrl() : null)
+						.put("type", Common.providerType(p)));
 				}
 			}
 			
