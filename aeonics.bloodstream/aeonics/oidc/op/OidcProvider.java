@@ -341,7 +341,8 @@ public class OidcProvider extends Provider
 		/**
 		 * Binds the verified claims of a sign-in to a user. Only a subject this provider already bound links an existing
 		 * user: the claims are written by the identity provider, so it never chooses an account by a local id, a login
-		 * or an email. Without such a binding, the given existing user is bound (an explicit link by its owner), or a
+		 * or an email. The one exception is the platform's own identity provider, whose subject is the id of the local
+		 * user it signed in. Without such a binding, the given existing user is bound (an explicit link by its owner), or a
 		 * new user is created, named after the login claim, or the subject when there is none.
 		 * @param context the verified claims
 		 * @param existing the user that links this provider, or null for a sign-in
@@ -368,6 +369,10 @@ public class OidcProvider extends Provider
 			// a subject bound to an account is never moved to another one
 			else if( bound != null && bound != existing )
 				throw new IllegalStateException("This sign-in is already bound to another account");
+			// claims of the platform issuer are verified with the platform key when the token is checked, and their
+			// subject is the id of a local user: there the subject names the account, which the platform itself chose
+			if( existing == null && Common.OP_ISSUER_URL.equals(issuer()) )
+				existing = Registry.of(User.class).get((u) -> sub.equals(u.id()));
 			
 			if( existing != null )
 			{
