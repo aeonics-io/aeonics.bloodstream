@@ -43,7 +43,6 @@ import aeonics.template.Parameter;
 import aeonics.template.Relationship;
 import aeonics.template.Template;
 import aeonics.util.Hardware;
-import aeonics.util.Json;
 import aeonics.util.StringUtils;
 import aeonics.util.Tuples.Tuple;
 
@@ -410,8 +409,6 @@ public class Endpoints
 				throw new HttpException(404);
 			
 			if( !parameters.isMap("data") )
-				parameters.put("data", Json.decode(parameters.asString("data")));
-			if( !parameters.isMap("data") )
 				throw new HttpException(422, "Input data must be a json object");
 			
 			Template<?> t = Factory.of(parameters.asString("category")).get(parameters.asString("type"));
@@ -458,8 +455,6 @@ public class Endpoints
 			if( e == null )
 				throw new HttpException(404);
 			
-			if( !parameters.isMap("data") )
-				parameters.put("data", Json.decode(parameters.asString("data")));
 			if( !parameters.isMap("data") )
 				throw new HttpException(422, "Input data must be a json object");
 			

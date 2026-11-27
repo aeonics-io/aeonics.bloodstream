@@ -20,7 +20,6 @@ import aeonics.oidc.TOTP;
 import aeonics.oidc.op.OidcProvider;
 import aeonics.template.Factory;
 import aeonics.template.Parameter;
-import aeonics.util.Json;
 import aeonics.util.StringUtils;
 import aeonics.util.Tuples.Tuple;
 import aeonics.http.Endpoint.Rest;
@@ -223,8 +222,6 @@ public class Security
 		.<Rest.Type>cast()
 		.process((params, user, request) ->
 		{
-			if( !params.isMap("context") )
-				params.put("context", Json.decode(params.asString("context")));
 			if( !params.isMap("context") )
 				throw new HttpException(422, "Invalid context");
 			

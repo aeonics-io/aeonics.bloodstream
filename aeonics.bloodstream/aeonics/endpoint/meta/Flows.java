@@ -9,7 +9,6 @@ import aeonics.http.Endpoint;
 import aeonics.http.HttpException;
 import aeonics.http.Endpoint.Rest;
 import aeonics.template.Parameter;
-import aeonics.util.Json;
 import aeonics.util.Tuples;
 import aeonics.util.Tuples.Single;
 import aeonics.util.Tuples.Tuple;
@@ -289,8 +288,6 @@ public class Flows
 				if( flow == null )
 					throw new HttpException(404);
 				
-				if( !parameters.isMap("data") )
-					parameters.put("data", Json.decode(parameters.asString("data")));
 				if( !parameters.isMap("data") )
 					throw new HttpException(422, "Input data must be a json object");
 				

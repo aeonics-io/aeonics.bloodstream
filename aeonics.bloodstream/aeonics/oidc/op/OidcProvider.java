@@ -26,7 +26,6 @@ import aeonics.template.Parameter;
 import aeonics.template.Relationship;
 import aeonics.template.Template;
 import aeonics.util.Http;
-import aeonics.util.Json;
 import aeonics.util.Tuples.Tuple;
 
 public class OidcProvider extends Provider
@@ -573,9 +572,7 @@ public class OidcProvider extends Provider
 					+ "Mapped attributes are reconciled on every login: the value is written when the claim is present and removed when it is absent. Attributes that are not mapped are never touched.")
 				.rule(Parameter.Rule.JSON_MAP)
 				.format(Parameter.Format.JSON)
-				.optional(true)
-				.defaultValue(() -> Data.map())
-				.validator((v) -> v != null && (v.isMap() || Json.decode(v.asString()).isMap())))
+				.optional(true))
 			.add(new Parameter("group_claim")
 				.summary("Group claim")
 				.description("The name of the claim (in the id_token or userinfo) that carries the list of external group identifiers. Defaults to 'groups'.")
