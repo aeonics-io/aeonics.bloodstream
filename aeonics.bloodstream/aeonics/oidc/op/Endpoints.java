@@ -285,8 +285,6 @@ public class Endpoints
 			}
 			
 			if( !params.isMap("credentials") )
-				params.put("credentials", Json.decode(params.asString("credentials")));
-			if( !params.isMap("credentials") )
 			{
 				Common.Code.remove(code);
 				throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "Invalid credentials"));
