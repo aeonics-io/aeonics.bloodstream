@@ -20,7 +20,6 @@ import aeonics.entity.security.Token;
 import aeonics.entity.security.User;
 import aeonics.http.Endpoint;
 import aeonics.http.HttpException;
-import aeonics.manager.Logger;
 import aeonics.manager.Manager;
 import aeonics.manager.Security;
 import aeonics.oidc.Common;
@@ -36,13 +35,6 @@ import aeonics.util.Tuples.Tuple;
 public class Endpoints 
 {
 	private Endpoints() { /* no instances */ }
-
-	private static String findUserIdByLogin(String login)
-	{
-		// the login is the name of the user, trimmed like the local provider does
-		User.Type user = login == null ? null : Registry.of(User.class).get(login.strip());
-		return user == null ? null : user.id();
-	}
 
 	/**
 	 * Splits a space separated scope into its scope tokens. Empty tokens (repeated, leading or trailing spaces)
@@ -290,14 +282,6 @@ public class Endpoints
 				throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "Invalid credentials"));
 			}
 
-			// Rate limiting: try to extract user identifier from credentials
-			String _userId = findUserIdByLogin(params.get("credentials").asString("login"));
-			if( _userId != null && Manager.of(Security.class).isLocked(_userId) )
-			{
-				Common.Code.remove(code);
-				return redirectError(c, "access_denied", "Invalid credentials. 429.", data.asString("state"), data.asString("flow").equals("implicit"));
-			}
-
 			user = User.ANONYMOUS;
 
 			if( !params.get("credentials").isEmpty("signin_token") )
@@ -310,23 +294,17 @@ public class Endpoints
 				}
 				data.put("signin_token", t.value());
 				user = t.user();
+				// a locked user is refused like invalid credentials, whichever way it signs in
+				if( user == null || Manager.of(Security.class).isLocked(user.id()) ) user = User.ANONYMOUS;
 			}
 			else
-			{
-				// a remote provider logs in through its own redirect flow, never with credentials given here
-				Provider.Type p = Registry.of(Provider.class).get(params.asString("provider"));
-				if( p != null && !(p instanceof Provider.Remote) && p.active() )
-					user = p.authenticate(params.get("credentials"));
-			}
+				user = Manager.of(Security.class).authenticate(Registry.of(Provider.class).get(params.asString("provider")), params.get("credentials"));
 
 			if( user == null || user == User.ANONYMOUS )
 			{
-				if( _userId != null ) Manager.of(Security.class).recordFailedAuthentication(_userId);
 				Common.Code.remove(code);
-				return redirectError(c, "access_denied", "Invalid credentials. 403.", data.asString("state"), data.asString("flow").equals("implicit"));
+				return redirectError(c, "access_denied", "Invalid credentials", data.asString("state"), data.asString("flow").equals("implicit"));
 			}
-
-			Manager.of(Security.class).recordSuccessfulAuthentication(user.id());
 
 			// check if user is allowed by the client groups
 			boolean member = false;
@@ -361,6 +339,8 @@ public class Endpoints
 			}
 			else
 			{
+				// no second factor: the sign-in is complete
+				Manager.of(Security.class).recordSuccessfulAuthentication(user.id());
 				data.put("user", user.id());
 				if( !data.containsKey("signin_token") )
 					data.put("signin_token", Manager.of(Security.class).generateToken(user, Common.OP_ACCESS_TOKEN_TTL * 1000L, false, "signin").value());
@@ -1053,30 +1033,9 @@ public class Endpoints
 			if( username.isBlank() || password.isBlank() )
 				throw new HttpException(400, Data.map().put("error", "invalid_client").put("error_description", "P4"));
 
-			// Rate limiting: try to find user by login to check throttle
-			String _userId = findUserIdByLogin(username);
-			if( _userId != null && Manager.of(Security.class).isLocked(_userId) )
-				throw new HttpException(401);
-
-			// a remote provider logs in through its own redirect flow, never with a password
-			for( Provider.Type p : Registry.of(Provider.class) )
-			{
-				if( p.active() && !(p instanceof Provider.Remote) && p.supports(username) )
-				{
-					try {
-						user = p.authenticate(params);
-						if( user != null && user != User.ANONYMOUS )
-							break;
-					}
-					catch(Exception e) { Manager.of(Logger.class).fine(p.getClass(), e); }
-				}
-			}
-
+			user = Manager.of(Security.class).authenticate(params);
 			if( user == null || user == User.ANONYMOUS )
-			{
-				if( _userId != null ) Manager.of(Security.class).recordFailedAuthentication(_userId);
 				throw new HttpException(400, Data.map().put("error", "invalid_grant").put("error_description", "P5"));
-			}
 
 			Manager.of(Security.class).recordSuccessfulAuthentication(user.id());
 
