@@ -270,9 +270,9 @@ public class Security
 			.description("The new user password")
 			.format(Parameter.Format.TEXT)
 			.optional(false))
-		.add(new Parameter("otp")
-			.summary("OTP")
-			.description("The current code of a second factor, required when the user is enrolled with one.")
+		.add(new Parameter("mfa")
+			.summary("Second factor")
+			.description("The second factor proof of the user, such as its current code, required when the user is enrolled with a second factor.")
 			.format(Parameter.Format.TEXT)
 			.optional(true))
 		.create()
@@ -285,10 +285,10 @@ public class Security
 			// verify current password, throttled like a login so a stolen token cannot brute force it
 			User.Type check = Manager.of(aeonics.manager.Security.class).authenticate(provider, Data.map().put("username", user.name()).put("password", data.asString("current_password")));
 			if( !check.id().equals(user.id()) ) throw new HttpException(403, "Invalid current password");
-			// a session token does not prove its holder has the second factor: the change asks for its code too
+			// a session token does not prove its holder has the second factor: the change asks for its proof too
 			if( Multifactor.enrolled(user) )
 			{
-				if( !Manager.of(aeonics.manager.Security.class).confirm(user, Data.map().put("otp", data.asString("otp"))) )
+				if( !Manager.of(aeonics.manager.Security.class).confirm(user, data.get("mfa")) )
 					throw new HttpException(403, "Invalid multifactor confirmation");
 			}
 			else Manager.of(aeonics.manager.Security.class).recordSuccessfulAuthentication(user.id());
@@ -338,9 +338,9 @@ public class Security
 			.format(Parameter.Format.TEXT)
 			.rule(Parameter.Rule.ID)
 			.optional(false))
-		.add(new Parameter("otp")
-			.summary("OTP")
-			.description("The current code of any second factor of the user, required as proof of ownership when the user is enrolled with the named one.")
+		.add(new Parameter("mfa")
+			.summary("Second factor")
+			.description("The proof of any second factor of the user, such as its current code, required as proof of ownership when the user is enrolled with the named one.")
 			.optional(true)
 			.format(Parameter.Format.TEXT))
 		.create()
@@ -349,9 +349,9 @@ public class Security
 		{
 			Multifactor.Type factor = Registry.of(Multifactor.class).get(data.asString("factor"));
 			if( factor == null ) throw new HttpException(400, "Unknown second factor");
-			// nothing to opt out of when the user is not enrolled with it; the code of any factor of the user proves the ownership
+			// nothing to opt out of when the user is not enrolled with it; the proof of any factor of the user proves the ownership
 			if( !factor.enrolled(user) ) return Data.map().put("success", true);
-			if( !Manager.of(aeonics.manager.Security.class).confirm(user, data) )
+			if( !Manager.of(aeonics.manager.Security.class).confirm(user, data.get("mfa")) )
 				throw new HttpException(403, "OTP code mismatch");
 
 			factor.forget(user);

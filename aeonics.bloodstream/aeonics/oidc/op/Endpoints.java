@@ -411,7 +411,7 @@ public class Endpoints
 			}
 
 			// the lock, the failure and the success of the whole sign-in are applied by the confirmation
-			if( !Manager.of(Security.class).confirm(user, Data.map().put("otp", params.asString("otp"))) )
+			if( !Manager.of(Security.class).confirm(user, params.get("mfa")) )
 			{
 				Common.Code.remove(code);
 				return redirectError(c, "access_denied", "Unauthorized", data.asString("state"), data.asString("flow").equals("implicit"));
@@ -448,9 +448,9 @@ public class Endpoints
 			.optional(false)
 			.min(1)
 			.format(Parameter.Format.TEXT))
-		.add(new Parameter("otp")
-			.summary("The otp")
-			.description("The one time password for the user that initiated the login.")
+		.add(new Parameter("mfa")
+			.summary("Second factor")
+			.description("The second factor proof of the user that initiated the login, such as its current code.")
 			.optional(false)
 			.format(Parameter.Format.TEXT))
 		.create()
