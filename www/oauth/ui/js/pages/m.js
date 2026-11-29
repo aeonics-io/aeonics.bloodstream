@@ -171,7 +171,7 @@ class MfaPage extends Page
 				div.classList.add('wait');
 				div.append(Node.form({id: 'form_form', action: '/oauth/otp', method: 'POST', enctype: 'application/x-www-form-urlencoded', style: {display: 'none'}}, [
 					Node.input({type: 'hidden', value: self.code, name: 'code'}),
-					Node.input({type: 'hidden', value: o, name: 'otp'})
+					Node.input({type: 'hidden', value: o, name: 'mfa'})
 				]));
 				div.lastChild.submit();
 			}}, Translator.get('mfa.login')),

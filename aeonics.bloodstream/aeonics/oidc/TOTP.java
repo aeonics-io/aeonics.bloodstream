@@ -17,6 +17,7 @@ import aeonics.http.Endpoint;
 import aeonics.http.HttpException;
 import aeonics.http.Endpoint.Rest;
 import aeonics.template.Parameter;
+import aeonics.util.StringUtils;
 import aeonics.manager.Config;
 import aeonics.manager.Logger;
 import aeonics.manager.Manager;
@@ -28,12 +29,17 @@ public class TOTP
 	private TOTP() { /* no instances */ }
 	
 	/**
+	 * The entity type of the TOTP multifactor providers: whichever implementation is registered for it
+	 */
+	private static final String TYPE = StringUtils.toLowerCase(Multifactor.TOTP.class);
+	
+	/**
 	 * The TOTP multifactor provider these endpoints enroll with, or null if there is none
 	 */
 	private static Multifactor.Type provider()
 	{
 		for( Multifactor.Type m : Registry.of(Multifactor.class) )
-			if( m instanceof Multifactor.TOTP.Type )
+			if( m.type().equals(TYPE) )
 				return m;
 		return null;
 	}
@@ -153,7 +159,7 @@ public class TOTP
 					if( Multifactor.enrolled(user, m.type()) )
 						throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "Already enrolled"));
 					
-					if( !m.blank(user, Data.map().put("secret", params.asString("secret")), Data.map().put("otp", params.asString("check"))) )
+					if( !m.blank(user, Data.map().put("secret", params.asString("secret")), params.get("check")) )
 						throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "Invalid verification code"));
 					
 					m.enroll(user, Data.map().put("secret", params.asString("secret")));
@@ -171,9 +177,9 @@ public class TOTP
 		.template()
 		.summary("Unregister from TOTP")
 		.description("This endpoint can be used to disable TOTP for the current user.")
-		.add(new Parameter("otp")
-			.summary("OTP")
-			.description("The current code of any second factor of the user, required as a proof of ownership when the user is enrolled with TOTP.")
+		.add(new Parameter("mfa")
+			.summary("Second factor")
+			.description("The proof of any second factor of the user, such as its current code, required as a proof of ownership when the user is enrolled with TOTP.")
 			.optional(true)
 			.format(Parameter.Format.TEXT))
 		.create()
@@ -189,10 +195,10 @@ public class TOTP
 			// this opt-out removes the TOTP factors only, and is a no-op when the user is enrolled with none
 			List<Multifactor.Type> totp = new ArrayList<Multifactor.Type>();
 			for( Multifactor.Type m : Registry.of(Multifactor.class) )
-				if( m instanceof Multifactor.TOTP.Type && m.enrolled(user) )
+				if( m.type().equals(TYPE) && m.enrolled(user) )
 					totp.add(m);
 			if( totp.isEmpty() ) return null;
-			if( !Manager.of(Security.class).confirm(user, Data.map().put("otp", params.asString("otp"))) )
+			if( !Manager.of(Security.class).confirm(user, params.get("mfa")) )
 				throw new HttpException(403, Data.map().put("error", "invalid_request").put("error_description", "OTP code mismatch"));
 			for( Multifactor.Type m : totp )
 				m.forget(user);
