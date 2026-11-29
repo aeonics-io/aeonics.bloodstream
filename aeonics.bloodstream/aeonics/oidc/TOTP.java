@@ -3,6 +3,8 @@ package aeonics.oidc;
 import java.net.URLEncoder;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -158,7 +160,7 @@ public class TOTP
 		.description("This endpoint can be used to disable TOTP for the current user.")
 		.add(new Parameter("otp")
 			.summary("OTP")
-			.description("The OTP, required to opt out of OTP as a proof of ownership when the user is enrolled.")
+			.description("The current code of any second factor of the user, required as a proof of ownership when the user is enrolled with TOTP.")
 			.optional(true)
 			.format(Parameter.Format.TEXT))
 		.create()
@@ -171,13 +173,16 @@ public class TOTP
 			if( user == User.ANONYMOUS || user == User.SYSTEM )
 				throw new HttpException(403, Data.map().put("error", "invalid_request").put("error_description", "Invalid user"));
 			
-			// nothing to opt out of when the user is enrolled nowhere
-			if( !Multifactor.enrolled(user) ) return null;
+			// this opt-out removes the TOTP factors only, and is a no-op when the user is enrolled with none
+			List<Multifactor.Type> totp = new ArrayList<Multifactor.Type>();
+			for( Multifactor.Type m : Registry.of(Multifactor.class) )
+				if( m instanceof Multifactor.TOTP.Type && m.enrolled(user) )
+					totp.add(m);
+			if( totp.isEmpty() ) return null;
 			if( !Manager.of(Security.class).confirm(user, Data.map().put("otp", params.asString("otp"))) )
 				throw new HttpException(403, Data.map().put("error", "invalid_request").put("error_description", "OTP code mismatch"));
-			for( Multifactor.Type m : Registry.of(Multifactor.class) )
-				if( m.enrolled(user) )
-					m.forget(user);
+			for( Multifactor.Type m : totp )
+				m.forget(user);
 			
 			return null;
 		})
