@@ -127,7 +127,7 @@ class MfaPage extends Page
 					m.then(() =>
 					{
 						Ajax.post("/oauth/otp/register", {data: {code: self.code, 
-							check: input.value, 
+							check: JSON.stringify({code: input.value}), 
 							period: response.response.period, 
 							digits: response.response.digits, 
 							algorithm: response.response.algorithm, 
@@ -171,7 +171,7 @@ class MfaPage extends Page
 				div.classList.add('wait');
 				div.append(Node.form({id: 'form_form', action: '/oauth/otp', method: 'POST', enctype: 'application/x-www-form-urlencoded', style: {display: 'none'}}, [
 					Node.input({type: 'hidden', value: self.code, name: 'code'}),
-					Node.input({type: 'hidden', value: o, name: 'mfa'})
+					Node.input({type: 'hidden', value: JSON.stringify({code: o}), name: 'mfa'})
 				]));
 				div.lastChild.submit();
 			}}, Translator.get('mfa.login')),
