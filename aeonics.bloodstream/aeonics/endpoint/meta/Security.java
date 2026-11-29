@@ -1,7 +1,6 @@
 package aeonics.endpoint.meta;
 
 import java.util.Collection;
-import java.util.stream.StreamSupport;
 
 import aeonics.data.Data;
 import aeonics.entity.Entity;
@@ -74,7 +73,7 @@ public class Security
 				.put("anonymous", user == User.ANONYMOUS)
 				.put("groups", groups)
 				.put("roles", roles)
-				.put("mfa", StreamSupport.stream(Registry.of(Multifactor.class).spliterator(), false).anyMatch(m -> m.enrolled(user)))
+				.put("mfa", Multifactor.enrolled(user))
 				.put("providers", providers(user));
 		})
 		.url("/api/security/me")
@@ -309,13 +308,15 @@ public class Security
 		.description("This endpoint can be used to reset the OTP of the current user.")
 		.add(new Parameter("otp")
 			.summary("OTP")
-			.description("The current OTP code is required as proof of ownership.")
-			.optional(false)
+			.description("The current OTP code, required as proof of ownership when the user is enrolled.")
+			.optional(true)
 			.format(Parameter.Format.TEXT))
 		.create()
 		.<Rest.Type>cast()
 		.process((data, user) ->
 		{
+			// nothing to opt out of when the user is enrolled nowhere
+			if( !Multifactor.enrolled(user) ) return Data.map().put("success", true);
 			if( !Manager.of(aeonics.manager.Security.class).confirm(user, data) )
 				throw new HttpException(403, "OTP code mismatch");
 

@@ -158,8 +158,8 @@ public class TOTP
 		.description("This endpoint can be used to disable TOTP for the current user.")
 		.add(new Parameter("otp")
 			.summary("OTP")
-			.description("The OTP is required to be able to opt out of OTP as a proof of ownership.")
-			.optional(false)
+			.description("The OTP, required to opt out of OTP as a proof of ownership when the user is enrolled.")
+			.optional(true)
 			.format(Parameter.Format.TEXT))
 		.create()
 		.<Rest.Type>cast()
@@ -172,10 +172,7 @@ public class TOTP
 				throw new HttpException(403, Data.map().put("error", "invalid_request").put("error_description", "Invalid user"));
 			
 			// nothing to opt out of when the user is enrolled nowhere
-			boolean enrolled = false;
-			for( Multifactor.Type m : Registry.of(Multifactor.class) )
-				enrolled |= m.enrolled(user);
-			if( !enrolled ) return null;
+			if( !Multifactor.enrolled(user) ) return null;
 			if( !Manager.of(Security.class).confirm(user, Data.map().put("otp", params.asString("otp"))) )
 				throw new HttpException(403, Data.map().put("error", "invalid_request").put("error_description", "OTP code mismatch"));
 			for( Multifactor.Type m : Registry.of(Multifactor.class) )
@@ -219,11 +216,7 @@ public class TOTP
 				}
 			}
 			
-			boolean exists = false;
-			for( Multifactor.Type m : Registry.of(Multifactor.class) )
-				if( m.enrolled(user) )
-					exists = true;
-			return Data.map().put("exists", exists);
+			return Data.map().put("exists", Multifactor.enrolled(user));
 		})
 		.url("/oauth/otp/exists")
 		.method("GET")
