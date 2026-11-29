@@ -323,14 +323,7 @@ public class Endpoints
 				return redirectError(c, "access_denied", "Missing group membership", data.asString("state"), data.asString("flow").equals("implicit"));
 			}
 			
-			boolean totp = false;
-			for( Multifactor.Type m : Registry.of(Multifactor.class) )
-			{
-				if( m.appliesTo(user) || m.enrolled(user) )
-					totp = true;
-			}
-			
-			if( totp )
+			if( Multifactor.required(user) )
 			{
 				data.put("otp_user", user.id());
 				Common.Code.put(code, data);
@@ -417,28 +410,15 @@ public class Endpoints
 				return redirectError(c, "access_denied", "Tampered", data.asString("state"), data.asString("flow").equals("implicit"));
 			}
 
-			// Rate limiting check
-			if( Manager.of(Security.class).isLocked(data.asString("otp_user")) )
+			// the lock, the failure and the success of the whole sign-in are applied by the confirmation
+			if( !Manager.of(Security.class).confirm(user, Data.map().put("otp", params.asString("otp"))) )
 			{
-				Common.Code.remove(code);
-				return redirectError(c, "access_denied", "Unauthorized", data.asString("state"), data.asString("flow").equals("implicit"));
-			}
-
-			boolean valid = false;
-			for( Multifactor.Type m : Registry.of(Multifactor.class) )
-				if( m.check(user, Data.map().put("otp", params.asString("otp"))) )
-					valid = true;
-
-			if( !valid )
-			{
-				Manager.of(Security.class).recordFailedAuthentication(data.asString("otp_user"));
 				Common.Code.remove(code);
 				return redirectError(c, "access_denied", "Unauthorized", data.asString("state"), data.asString("flow").equals("implicit"));
 			}
 			else
 			{
 				// otp success -> redirect to consent
-				Manager.of(Security.class).recordSuccessfulAuthentication(user.id());
 				data.put("user", user.id());
 				if( !data.containsKey("signin_token") )
 					data.put("signin_token", Manager.of(Security.class).generateToken(user, Common.OP_ACCESS_TOKEN_TTL * 1000L, false, "signin").value());
@@ -1033,8 +1013,10 @@ public class Endpoints
 			if( username.isBlank() || password.isBlank() )
 				throw new HttpException(400, Data.map().put("error", "invalid_client").put("error_description", "P4"));
 
+			// a password grant cannot ask for a second factor: a user that has one is refused like invalid credentials,
+			// and no success is recorded for it
 			user = Manager.of(Security.class).authenticate(params);
-			if( user == null || user == User.ANONYMOUS )
+			if( user == null || user == User.ANONYMOUS || Multifactor.required(user) )
 				throw new HttpException(400, Data.map().put("error", "invalid_grant").put("error_description", "P5"));
 
 			Manager.of(Security.class).recordSuccessfulAuthentication(user.id());

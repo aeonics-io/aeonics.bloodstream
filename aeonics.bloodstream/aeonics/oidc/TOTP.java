@@ -171,15 +171,16 @@ public class TOTP
 			if( user == User.ANONYMOUS || user == User.SYSTEM )
 				throw new HttpException(403, Data.map().put("error", "invalid_request").put("error_description", "Invalid user"));
 			
+			// nothing to opt out of when the user is enrolled nowhere
+			boolean enrolled = false;
 			for( Multifactor.Type m : Registry.of(Multifactor.class) )
-			{
+				enrolled |= m.enrolled(user);
+			if( !enrolled ) return null;
+			if( !Manager.of(Security.class).confirm(user, Data.map().put("otp", params.asString("otp"))) )
+				throw new HttpException(403, Data.map().put("error", "invalid_request").put("error_description", "OTP code mismatch"));
+			for( Multifactor.Type m : Registry.of(Multifactor.class) )
 				if( m.enrolled(user) )
-				{
-					if( !m.check(user, Data.map().put("otp", params.asString("otp"))) )
-						throw new HttpException(403, Data.map().put("error", "invalid_request").put("error_description", "OTP code mismatch"));
 					m.forget(user);
-				}
-			}
 			
 			return null;
 		})
