@@ -26,6 +26,17 @@ import aeonics.manager.Security;
 public class TOTP 
 {
 	private TOTP() { /* no instances */ }
+	
+	/**
+	 * The TOTP multifactor provider these endpoints enroll with, or null if there is none
+	 */
+	private static Multifactor.Type provider()
+	{
+		for( Multifactor.Type m : Registry.of(Multifactor.class) )
+			if( m instanceof Multifactor.TOTP.Type )
+				return m;
+		return null;
+	}
 
 	private static final Endpoint.Rest.Type generate = new Endpoint.Rest() { }
 		.template()
@@ -59,16 +70,14 @@ public class TOTP
 			if( user == User.ANONYMOUS || user == User.SYSTEM )
 				throw new HttpException(403, Data.map().put("error", "invalid_request").put("error_description", "Invalid user"));
 			
-			// register on the first MFA found
-			for( Multifactor.Type m : Registry.of(Multifactor.class) )
-			{
-				if( m.enrolled(user) )
-					throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "Already enrolled"));
-				
-				return m.generate(user, null);
-			}
+			// a user enrolls once per type of second factor
+			Multifactor.Type m = provider();
+			if( m == null )
+				throw new HttpException(500, Data.map().put("error", "server_error").put("error_description", "Multifactor provider not available"));
+			if( Multifactor.enrolled(user, m.type()) )
+				throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "Already enrolled"));
 			
-			throw new HttpException(500, Data.map().put("error", "server_error").put("error_description", "Multifactor provider not available")); 
+			return m.generate(user, null);
 		})
 		.url("/oauth/otp/generate")
 		.method("POST")
@@ -134,18 +143,22 @@ public class TOTP
 			if( user == User.ANONYMOUS || user == User.SYSTEM )
 				throw new HttpException(403, Data.map().put("error", "invalid_request").put("error_description", "Invalid user"));
 			
-			// register on the first MFA found
-			for( Multifactor.Type m : Registry.of(Multifactor.class) )
+			// a user enrolls once per type of second factor
+			Multifactor.Type m = provider();
+			if( m != null )
 			{
-				if( m.enrolled(user) )
-					throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "Already enrolled"));
-				
-				
-				if( !m.blank(user, Data.map().put("secret", params.asString("secret")), Data.map().put("otp", params.asString("check"))) )
-					throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "Invalid verification code"));
-				
-				m.enroll(user, Data.map().put("secret", params.asString("secret")));
-				return Data.empty();
+				// checked and enrolled in one step: two enrolments at once cannot both pass
+				synchronized(user.lock())
+				{
+					if( Multifactor.enrolled(user, m.type()) )
+						throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "Already enrolled"));
+					
+					if( !m.blank(user, Data.map().put("secret", params.asString("secret")), Data.map().put("otp", params.asString("check"))) )
+						throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "Invalid verification code"));
+					
+					m.enroll(user, Data.map().put("secret", params.asString("secret")));
+					return Data.empty();
+				}
 			}
 			
 			throw new HttpException(500, Data.map().put("error", "server_error").put("error_description", "Multifactor provider not available"));

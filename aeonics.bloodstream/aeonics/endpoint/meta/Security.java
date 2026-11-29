@@ -336,6 +336,7 @@ public class Security
 			.summary("Second factor")
 			.description("The id of the second factor to remove, as listed in the factors of the current user.")
 			.format(Parameter.Format.TEXT)
+			.rule(Parameter.Rule.ID)
 			.optional(false))
 		.add(new Parameter("otp")
 			.summary("OTP")
