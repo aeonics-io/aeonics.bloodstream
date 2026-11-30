@@ -392,7 +392,7 @@ public class Common
 	
 	/**
 	 * The client each access token was issued to, so that a client revokes only its own tokens.
-	 * Entries expire after OP_ACCESS_TOKEN_TTL, with the token they name.
+	 * Entries expire at the latest after OP_ACCESS_TOKEN_TTL, the longest life of the token they name.
 	 */
 	public static class Issued
 	{

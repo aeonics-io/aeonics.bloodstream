@@ -71,15 +71,29 @@ public class Endpoints
 	}
 	
 	/**
+	 * The validity of an access token: OP_ACCESS_TOKEN_TTL, but never beyond the end of its session,
+	 * OP_REFRESH_TOKEN_TTL after the sign-in
+	 * @param since the start of the session in milliseconds
+	 * @return the validity in milliseconds
+	 */
+	private static long validity(long since)
+	{
+		// a validity of 0 would never expire: at least one millisecond
+		long end = since + Common.OP_REFRESH_TOKEN_TTL * 1000L - System.currentTimeMillis();
+		return Math.max(1L, Math.min(Common.OP_ACCESS_TOKEN_TTL * 1000L, end));
+	}
+	
+	/**
 	 * Issues an access token to a client on behalf of a user, and records the client it was issued to
 	 * @param client the client
 	 * @param user the user
 	 * @param scope the validated scope
+	 * @param validity the validity in milliseconds
 	 * @return the access token value
 	 */
-	private static String accessToken(RelyingParty.Type client, User.Type user, String scope)
+	private static String accessToken(RelyingParty.Type client, User.Type user, String scope, long validity)
 	{
-		String token = Manager.of(Security.class).generateToken(user, Common.OP_ACCESS_TOKEN_TTL * 1000L, false, scopes(scope)).value();
+		String token = Manager.of(Security.class).generateToken(user, validity, false, scopes(scope)).value();
 		Common.Issued.put(token, client.id());
 		return token;
 	}
@@ -507,8 +521,9 @@ public class Endpoints
 			if (code.isBlank())
 				throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "Missing code"));
 			
+			// a code is consented once
 			Data data = Common.Code.get(code);
-			if (data == null)
+			if (data == null || data.asBool("consented"))
 				throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "Invalid code"));
 			
 			RelyingParty.Type c = Registry.of(RelyingParty.class).get(data.asString("client"));
@@ -543,9 +558,14 @@ public class Endpoints
 			// save consent
 			Common.Consent.put(user.id() + "_" + data.asString("client"), Data.map().put("_time", System.currentTimeMillis()));
 			
-			// only a consented code is exchanged at the token endpoint
-			data.put("consented", true);
-			Common.Code.put(code, data);
+			// only a consented code is exchanged at the token endpoint, and the code of an implicit flow ends here
+			if( data.asString("response_type").contains("code") )
+			{
+				data.put("consented", true);
+				Common.Code.put(code, data);
+			}
+			else
+				Common.Code.remove(code);
 			
 			String uri = c.redirectUri();
 			
@@ -592,8 +612,9 @@ public class Endpoints
 			
 			if( data.asString("response_type").equals("token") || data.asString("response_type").endsWith(" token") )
 			{
-				long expire_in = Common.OP_ACCESS_TOKEN_TTL;
-				token = accessToken(c, user, scope);
+				long validity = validity(System.currentTimeMillis());
+				long expire_in = validity / 1000L;
+				token = accessToken(c, user, scope, validity);
 				uri += (uri.endsWith("&") ? "" : "&" )
 					+ "access_token=" + token
 					+ "&token_type=bearer"
@@ -973,7 +994,7 @@ public class Endpoints
 			Data data = Common.Code.remove(code);
 			if( data == null ) throw new HttpException(400, Data.map().put("error", "invalid_grant").put("error_description", "A2"));
 			
-			if( User.ANONYMOUS.id().equals(data.asString("user")) || !data.asBool("consented") )
+			if( User.ANONYMOUS.id().equals(data.asString("user")) || !data.asBool("consented") || !data.asString("response_type").contains("code") )
 				throw new HttpException(400, Data.map().put("error", "invalid_grant").put("error_description", "A3"));
 			
 			if( !params.isEmpty("client_id") && !params.asString("client_id").equals(data.asString("client")) )
@@ -1005,9 +1026,11 @@ public class Endpoints
 			// validate the actual scope
 			String scope = validateScope(c, data.asString("scope"), user);
 
-			long expire_in = Common.OP_ACCESS_TOKEN_TTL;
-			String token = accessToken(c, user, scope);
-			String refreshToken = refreshToken(c, user, scope, token, System.currentTimeMillis());
+			long since = System.currentTimeMillis();
+			long validity = validity(since);
+			long expire_in = validity / 1000L;
+			String token = accessToken(c, user, scope, validity);
+			String refreshToken = refreshToken(c, user, scope, token, since);
 			
 			Data response = Data.map()
 				.put("access_token", token)
@@ -1057,9 +1080,11 @@ public class Endpoints
 			// validate the actual scope
 			scope = validateScope(c, scope, user);
 			
-			long expire_in = Common.OP_ACCESS_TOKEN_TTL;
-			String token = accessToken(c, user, scope);
-			String refreshToken = refreshToken(c, user, scope, token, System.currentTimeMillis());
+			long since = System.currentTimeMillis();
+			long validity = validity(since);
+			long expire_in = validity / 1000L;
+			String token = accessToken(c, user, scope, validity);
+			String refreshToken = refreshToken(c, user, scope, token, since);
 			
 			return Data.map()
 				.put("access_token", token)
@@ -1095,9 +1120,11 @@ public class Endpoints
 			// validate the actual scope
 			scope = validateScope(c, scope, user);
 			
-			long expire_in = Common.OP_ACCESS_TOKEN_TTL;
-			String token = accessToken(c, user, scope);
-			String refreshToken = refreshToken(c, user, scope, token, System.currentTimeMillis());
+			long since = System.currentTimeMillis();
+			long validity = validity(since);
+			long expire_in = validity / 1000L;
+			String token = accessToken(c, user, scope, validity);
+			String refreshToken = refreshToken(c, user, scope, token, since);
 			
 			return Data.map()
 				.put("access_token", token)
@@ -1124,9 +1151,15 @@ public class Endpoints
 			if( c == null || !MessageDigest.isEqual(c.clientSecret().getBytes(), params.asString("client_secret").getBytes()) )
 				throw new HttpException(400, Data.map().put("error", "invalid_client").put("error_description", "R2"));
 			
-			// the refresh token is used up as soon as it is presented: one shown by another client has leaked
+			// the refresh token is used up as soon as it is presented, and so is the access token of its grant:
+			// one shown by another client has leaked, and the access token never outlives its session
 			Data data = Common.Refresh.remove(refreshToken);
-			if( data == null || !c.id().equals(data.asString("client")) )
+			if( data == null )
+				throw new HttpException(400, Data.map().put("error", "invalid_grant").put("error_description", "R1"));
+			Manager.of(Security.class).revokeToken(Manager.of(Security.class).authenticate(data.asString("token"), false));
+			Common.Issued.remove(data.asString("token"));
+			
+			if( !c.id().equals(data.asString("client")) )
 				throw new HttpException(400, Data.map().put("error", "invalid_grant").put("error_description", "R1"));
 			
 			// the session ends OP_REFRESH_TOKEN_TTL after the sign-in
@@ -1139,16 +1172,13 @@ public class Endpoints
 			else if( !scope.equals(data.asString("scope")) )
 				throw new HttpException(400, Data.map().put("error", "invalid_scope").put("error_description", "R3"));
 			
-			// revoke the old token
-			Manager.of(Security.class).revokeToken(Manager.of(Security.class).authenticate(data.asString("token"), false));
-			Common.Issued.remove(data.asString("token"));
-			
 			user = Registry.of(User.class).get(data.asString("user"));
 			if( user == null )
 				throw new HttpException(400, Data.map().put("error", "invalid_grant").put("error_description", "R4"));
 			
-			long expire_in = Common.OP_ACCESS_TOKEN_TTL;
-			String token = accessToken(c, user, scope);
+			long validity = validity(since);
+			long expire_in = validity / 1000L;
+			String token = accessToken(c, user, scope, validity);
 			String newRefreshToken = refreshToken(c, user, scope, token, since);
 			
 			return Data.map()
