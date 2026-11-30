@@ -176,6 +176,20 @@ public class Common
 					}
 				});
 				
+				Common.Issued.local.entrySet().removeIf((t) ->
+				{
+					if( t == null ) return true;
+
+					long left = (t.getValue().asLong("_time") + OP_ACCESS_TOKEN_TTL*1000) - now;
+
+					if( left <= 0 ) return true;
+					else
+					{
+						min.set(Math.min(min.get(), left));
+						return false;
+					}
+				});
+
 				Common.Consent.local.entrySet().removeIf((c) ->
 				{
 					if( c == null ) return true;
@@ -227,6 +241,17 @@ public class Common
 					else min.set(Math.min(min.get(), left));
 				}
 				
+				for( String token : storage.list(Common.Issued.path) )
+				{
+					Data m = storage.getData(token);
+					if( m == null || m.isEmpty() ) continue;
+
+					long left = (m.asLong("_time") + OP_ACCESS_TOKEN_TTL*1000) - now;
+
+					if( left <= 0 ) storage.remove(token);
+					else min.set(Math.min(min.get(), left));
+				}
+
 				for( String consent : storage.list(Common.Consent.path) )
 				{
 					Data m = storage.getData(consent);
@@ -362,6 +387,59 @@ public class Common
 				return storage.tree(path).size();
 			else
 				return local.size();
+		}
+	}
+	
+	/**
+	 * The client each access token was issued to, so that a client revokes only its own tokens.
+	 * Entries expire after OP_ACCESS_TOKEN_TTL, with the token they name.
+	 */
+	public static class Issued
+	{
+		private Issued() { /* no instances */ }
+		
+		static ConcurrentHashMap<String, Data> local = new ConcurrentHashMap<>();
+		
+		public static String path = "issued/";
+		
+		public static void put(String token, String client)
+		{
+			Data state = Data.map().put("client", client).put("_time", System.currentTimeMillis());
+			Storage.Type storage = storage();
+			if( storage != null )
+				storage.put(path + token, state);
+			else
+				local.put(token, state);
+		}
+		
+		/**
+		 * @param token the access token
+		 * @return the id of the client the token was issued to, or null if it is unknown
+		 */
+		public static String client(String token)
+		{
+			Data state;
+			Storage.Type storage = storage();
+			if( storage != null )
+			{
+				byte[] m = storage.get(path + token);
+				if( m == null || m.length == 0 ) return null;
+				state = Json.decode(new String(m));
+			}
+			else
+				state = local.get(token);
+			
+			if( state == null || state.isEmpty("client") ) return null;
+			return state.asString("client");
+		}
+		
+		public static void remove(String token)
+		{
+			Storage.Type storage = storage();
+			if( storage != null )
+				storage.remove(path + token);
+			else
+				local.remove(token);
 		}
 	}
 	
