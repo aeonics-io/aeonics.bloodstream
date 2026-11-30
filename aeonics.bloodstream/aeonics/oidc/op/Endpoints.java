@@ -71,6 +71,42 @@ public class Endpoints
 	}
 	
 	/**
+	 * Issues an access token to a client on behalf of a user, and records the client it was issued to
+	 * @param client the client
+	 * @param user the user
+	 * @param scope the validated scope
+	 * @return the access token value
+	 */
+	private static String accessToken(RelyingParty.Type client, User.Type user, String scope)
+	{
+		String token = Manager.of(Security.class).generateToken(user, Common.OP_ACCESS_TOKEN_TTL * 1000L, false, scopes(scope)).value();
+		Common.Issued.put(token, client.id());
+		return token;
+	}
+	
+	/**
+	 * Issues a refresh token for an access token. The time is the start of the session: a refresh keeps it,
+	 * so that the session ends OP_REFRESH_TOKEN_TTL after the sign-in, however often it is refreshed.
+	 * @param client the client
+	 * @param user the user
+	 * @param scope the validated scope
+	 * @param token the access token
+	 * @param since the start of the session in milliseconds
+	 * @return the refresh token value
+	 */
+	private static String refreshToken(RelyingParty.Type client, User.Type user, String scope, String token, long since)
+	{
+		String refreshToken = Manager.of(Security.class).randomHash();
+		Common.Refresh.put(refreshToken, Data.map()
+			.put("client", client.id())
+			.put("user", user.id())
+			.put("scope", scope)
+			.put("token", token)
+			.put("_time", since));
+		return refreshToken;
+	}
+	
+	/**
 	 * Generates a JWT ID token
 	 * @param client the client
 	 * @param user the user
@@ -507,6 +543,10 @@ public class Endpoints
 			// save consent
 			Common.Consent.put(user.id() + "_" + data.asString("client"), Data.map().put("_time", System.currentTimeMillis()));
 			
+			// only a consented code is exchanged at the token endpoint
+			data.put("consented", true);
+			Common.Code.put(code, data);
+			
 			String uri = c.redirectUri();
 			
 			if( data.asString("flow").equals("implicit") )
@@ -553,7 +593,7 @@ public class Endpoints
 			if( data.asString("response_type").equals("token") || data.asString("response_type").endsWith(" token") )
 			{
 				long expire_in = Common.OP_ACCESS_TOKEN_TTL;
-				token = Manager.of(Security.class).generateToken(user, expire_in * 1000L, false, scopes(scope)).value();
+				token = accessToken(c, user, scope);
 				uri += (uri.endsWith("&") ? "" : "&" )
 					+ "access_token=" + token
 					+ "&token_type=bearer"
@@ -933,7 +973,7 @@ public class Endpoints
 			Data data = Common.Code.remove(code);
 			if( data == null ) throw new HttpException(400, Data.map().put("error", "invalid_grant").put("error_description", "A2"));
 			
-			if( User.ANONYMOUS.id().equals(data.asString("user")) )
+			if( User.ANONYMOUS.id().equals(data.asString("user")) || !data.asBool("consented") )
 				throw new HttpException(400, Data.map().put("error", "invalid_grant").put("error_description", "A3"));
 			
 			if( !params.isEmpty("client_id") && !params.asString("client_id").equals(data.asString("client")) )
@@ -966,16 +1006,8 @@ public class Endpoints
 			String scope = validateScope(c, data.asString("scope"), user);
 
 			long expire_in = Common.OP_ACCESS_TOKEN_TTL;
-			String token = Manager.of(Security.class).generateToken(user, expire_in * 1000L, false, scopes(scope)).value();
-			String refreshToken = Manager.of(Security.class).randomHash();
-			Data refreshState = Data.map()
-				.put("client", c.id())
-				.put("user", user.id())
-				.put("scope", scope)
-				.put("token", token)
-				.put("_time", System.currentTimeMillis());
-			
-			Common.Refresh.put(refreshToken, refreshState);
+			String token = accessToken(c, user, scope);
+			String refreshToken = refreshToken(c, user, scope, token, System.currentTimeMillis());
 			
 			Data response = Data.map()
 				.put("access_token", token)
@@ -1026,15 +1058,8 @@ public class Endpoints
 			scope = validateScope(c, scope, user);
 			
 			long expire_in = Common.OP_ACCESS_TOKEN_TTL;
-			String token = Manager.of(Security.class).generateToken(user, expire_in * 1000L, false, scopes(scope)).value();
-			String refreshToken = Manager.of(Security.class).randomHash();
-			Data refreshState = Data.map()
-				.put("client", c.id())
-				.put("user", user.id())
-				.put("scope", scope)
-				.put("token", token)
-				.put("_time", System.currentTimeMillis());
-			Common.Refresh.put(refreshToken, refreshState);
+			String token = accessToken(c, user, scope);
+			String refreshToken = refreshToken(c, user, scope, token, System.currentTimeMillis());
 			
 			return Data.map()
 				.put("access_token", token)
@@ -1071,15 +1096,8 @@ public class Endpoints
 			scope = validateScope(c, scope, user);
 			
 			long expire_in = Common.OP_ACCESS_TOKEN_TTL;
-			String token = Manager.of(Security.class).generateToken(user, expire_in * 1000L, false, scopes(scope)).value();
-			String refreshToken = Manager.of(Security.class).randomHash();
-			Data refreshState = Data.map()
-				.put("client", c.id())
-				.put("user", user.id())
-				.put("scope", scope)
-				.put("token", token)
-				.put("_time", System.currentTimeMillis());
-			Common.Refresh.put(refreshToken, refreshState);
+			String token = accessToken(c, user, scope);
+			String refreshToken = refreshToken(c, user, scope, token, System.currentTimeMillis());
 			
 			return Data.map()
 				.put("access_token", token)
@@ -1098,13 +1116,23 @@ public class Endpoints
 			String refreshToken = params.asString("refresh_token");
 			String scope = params.asString("scope");
 			
+			if( params.isEmpty("client_id") || params.isEmpty("client_secret") )
+				throw new HttpException(400, Data.map().put("error", "invalid_client").put("error_description", "R5"));
+			
+			RelyingParty.Type c = Registry.of(RelyingParty.class).get(params.asString("client_id"));
+			// prevent timing side-channel attack
+			if( c == null || !MessageDigest.isEqual(c.clientSecret().getBytes(), params.asString("client_secret").getBytes()) )
+				throw new HttpException(400, Data.map().put("error", "invalid_client").put("error_description", "R2"));
+			
+			// the refresh token is used up as soon as it is presented: one shown by another client has leaked
 			Data data = Common.Refresh.remove(refreshToken);
-			if( data == null )
+			if( data == null || !c.id().equals(data.asString("client")) )
 				throw new HttpException(400, Data.map().put("error", "invalid_grant").put("error_description", "R1"));
 			
-			RelyingParty.Type c = Registry.of(RelyingParty.class).get(data.asString("client"));
-			if( c == null )
-				throw new HttpException(400, Data.map().put("error", "invalid_client").put("error_description", "R2"));
+			// the session ends OP_REFRESH_TOKEN_TTL after the sign-in
+			long since = data.asLong("_time");
+			if( since + Common.OP_REFRESH_TOKEN_TTL * 1000L <= System.currentTimeMillis() )
+				throw new HttpException(400, Data.map().put("error", "invalid_grant").put("error_description", "R6"));
 			
 			if( scope.isBlank() )
 				scope = data.asString("scope");
@@ -1113,21 +1141,15 @@ public class Endpoints
 			
 			// revoke the old token
 			Manager.of(Security.class).revokeToken(Manager.of(Security.class).authenticate(data.asString("token"), false));
+			Common.Issued.remove(data.asString("token"));
 			
 			user = Registry.of(User.class).get(data.asString("user"));
 			if( user == null )
 				throw new HttpException(400, Data.map().put("error", "invalid_grant").put("error_description", "R4"));
 			
 			long expire_in = Common.OP_ACCESS_TOKEN_TTL;
-			String token = Manager.of(Security.class).generateToken(user, expire_in * 1000L, false, scopes(scope)).value();
-			String newRefreshToken = Manager.of(Security.class).randomHash();
-			Data newRefreshState = Data.map()
-				.put("client", c.id())
-				.put("user", user.id())
-				.put("scope", scope)
-				.put("token", token)
-				.put("_time", System.currentTimeMillis());
-			Common.Refresh.put(newRefreshToken, newRefreshState);
+			String token = accessToken(c, user, scope);
+			String newRefreshToken = refreshToken(c, user, scope, token, since);
 			
 			return Data.map()
 				.put("access_token", token)
@@ -1229,17 +1251,22 @@ public class Endpoints
 			
 			String token = params.asString("token");
 			
-			// first try refresh token
+			// a client revokes only the tokens issued to it: any other token is answered the same and left alone
+			
+			// first try refresh token, which also ends the access token of the same grant
 			Data refreshState = Common.Refresh.get(token);
-			if( refreshState != null )
+			if( refreshState != null && c.id().equals(refreshState.asString("client")) )
 			{
-				if( !c.id().equals(refreshState.asString("client")) )
-					throw new HttpException(400, Data.map().put("error", "invalid_grant").put("error_description", "X3"));
 				Common.Refresh.remove(token);
+				token = refreshState.asString("token");
 			}
 			
 			// second try regular token
-			Manager.of(Security.class).revokeToken(Manager.of(Security.class).authenticate(token, false));
+			if( c.id().equals(Common.Issued.client(token)) )
+			{
+				Manager.of(Security.class).revokeToken(Manager.of(Security.class).authenticate(token, false));
+				Common.Issued.remove(token);
+			}
 			
 			throw new HttpException(200);
 		}
@@ -1250,7 +1277,7 @@ public class Endpoints
 		.creator(revoke_::new)
 	    .template()
 	    .summary("OAuth token revocation endpoint.")
-	    .description("Handles OAuth 2.0 token revocation. This endpoint allows the client to revoke their own tokens. The client_id and client_secret must match, and the token to be revoked is provided in the request. Returns an empty response (code 200) or an error (code 400) in case of failure.")
+	    .description("Handles OAuth 2.0 token revocation. This endpoint allows the client to revoke the tokens issued to it: revoking a refresh token also revokes the access token of the same grant. The client_id and client_secret must match, and the token to be revoked is provided in the request. Returns an empty response (code 200), also for a token that is unknown or was not issued to the client (it is left alone), or an error (code 400) if the client is not authenticated.")
 	    .add(new Parameter("client_id")
             .summary("The client_id")
             .description("The client_id that identifies the author of the token.")

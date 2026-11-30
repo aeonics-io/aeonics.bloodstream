@@ -145,7 +145,7 @@ public class Main extends Plugin
 			.defaultValue(300));
 		c.declare(Security.class, new Parameter("oidc.op.refresh_token.ttl")
 			.summary("OIDC OP refresh token validity")
-			.description("The validity period in seconds for refresh tokens issued by this OIDC OP.")
+			.description("The validity period in seconds for refresh tokens issued by this OIDC OP. It also bounds the session: refreshing never extends it beyond this period after the sign-in.")
 			.rule(Parameter.Rule.DIGIT)
 			.format(Parameter.Format.NUMBER)
 			.defaultValue(2592000));
