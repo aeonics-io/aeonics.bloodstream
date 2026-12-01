@@ -228,8 +228,9 @@ public class Endpoints
 					Data app = Common.App.get(params.asString("client_id"));
 					if( app == null ) return redirectError("invalid_request", "Unknown client_id");
 
+					// a missing method is plain (RFC 7636 sec. 4.3)
 					String method = params.asString("code_challenge_method");
-					if( method == null || method.isBlank() ) method = "S256";
+					if( method == null || method.isBlank() ) method = "plain";
 					if( !method.equals("S256") && !method.equals("plain") ) return redirectError("invalid_request", "Unsupported code_challenge_method");
 
 					relayState
@@ -306,8 +307,8 @@ public class Endpoints
 			.format(Parameter.Format.TEXT))
 		.add(new Parameter("code_challenge_method")
 			.summary("The PKCE code challenge method")
-			.description("The PKCE code challenge method, 'S256' (default) or 'plain'.")
-			.optional(true).defaultValue("S256")
+			.description("The PKCE code challenge method, 'S256' or 'plain' (default).")
+			.optional(true).defaultValue("plain")
 			.format(Parameter.Format.TEXT))
 		.add(new Parameter("state")
 			.summary("The app state")
