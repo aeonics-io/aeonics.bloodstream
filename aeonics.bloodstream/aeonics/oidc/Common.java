@@ -18,6 +18,7 @@ import aeonics.manager.Security;
 import aeonics.manager.Timeout.Tracker;
 import aeonics.entity.security.Provider;
 import aeonics.entity.security.Token;
+import aeonics.entity.security.User;
 import aeonics.oidc.op.OidcProvider;
 import aeonics.util.Json;
 
@@ -130,6 +131,25 @@ public class Common
 	 * private key used to verify the id token signature 
 	 */
 	public static RSAPublicKey OP_PUBLIC_KEY = null;
+	
+	/**
+	 * The locks of the pending values, shared by every store: a fixed set, so that nothing accumulates
+	 */
+	private static final Object[] LOCKS = new Object[64];
+	static { for( int i = 0; i < LOCKS.length; i++ ) LOCKS[i] = new Object(); }
+	
+	/**
+	 * Returns the lock of a pending value (a code, a ticket, a refresh token). A step that reads the value, checks it
+	 * and writes it back holds this lock throughout, so that two concurrent uses of the same value run one after the
+	 * other. The lock is shared with other values: it is held for the time of one step only, and a step holding it never
+	 * takes the lock of another value, which could wait on a step holding that one.
+	 * @param value the pending value
+	 * @return the lock
+	 */
+	public static Object lock(String value)
+	{
+		return LOCKS[(value == null ? 0 : value.hashCode()) & (LOCKS.length - 1)];
+	}
 	
 	/**
 	 * Returns the storage to store all the tokens and code
@@ -299,6 +319,16 @@ public class Common
 		
 		public static String path = "code/";
 		
+		/**
+		 * Tells whether a pending code already has its signed-in user, or its consent: such a code is never signed in again
+		 * @param data the state of the code
+		 * @return whether the sign-in of the code is done
+		 */
+		public static boolean signedIn(Data data)
+		{
+			return data.asBool("consented") || (!data.isEmpty("user") && !User.ANONYMOUS.id().equals(data.asString("user")));
+		}
+		
 		public static void put(String code, Data state)
 		{
 			Storage.Type storage = storage();
@@ -326,11 +356,15 @@ public class Common
 			Storage.Type storage = storage();
 			if( storage != null )
 			{
-				byte[] m = storage.get(path + code);
-				if( m == null ) return null;
-				
-				storage.remove(path + code);
-				return Json.decode(new String(m));
+				// read and removed as one step: a value is consumed once
+				synchronized( lock(code) )
+				{
+					byte[] m = storage.get(path + code);
+					if( m == null ) return null;
+					
+					storage.remove(path + code);
+					return Json.decode(new String(m));
+				}
 			}
 			else
 				return local.remove(code);
@@ -381,11 +415,15 @@ public class Common
 			Storage.Type storage = storage();
 			if( storage != null )
 			{
-				byte[] m = storage.get(path + code);
-				if( m == null ) return null;
-				
-				storage.remove(path + code);
-				return Json.decode(new String(m));
+				// read and removed as one step: a value is consumed once
+				synchronized( lock(code) )
+				{
+					byte[] m = storage.get(path + code);
+					if( m == null ) return null;
+					
+					storage.remove(path + code);
+					return Json.decode(new String(m));
+				}
 			}
 			else
 				return local.remove(code);
@@ -489,11 +527,15 @@ public class Common
 			Storage.Type storage = storage();
 			if( storage != null )
 			{
-				byte[] m = storage.get(path + code);
-				if( m == null ) return null;
-				
-				storage.remove(path + code);
-				return Json.decode(new String(m));
+				// read and removed as one step: a value is consumed once
+				synchronized( lock(code) )
+				{
+					byte[] m = storage.get(path + code);
+					if( m == null ) return null;
+					
+					storage.remove(path + code);
+					return Json.decode(new String(m));
+				}
 			}
 			else
 				return local.remove(code);
@@ -616,11 +658,15 @@ public class Common
 			Storage.Type storage = storage();
 			if( storage != null )
 			{
-				byte[] m = storage.get(path + code);
-				if( m == null ) return null;
+				// read and removed as one step: a value is consumed once
+				synchronized( lock(code) )
+				{
+					byte[] m = storage.get(path + code);
+					if( m == null ) return null;
 
-				storage.remove(path + code);
-				return Json.decode(new String(m));
+					storage.remove(path + code);
+					return Json.decode(new String(m));
+				}
 			}
 			else
 				return local.remove(code);

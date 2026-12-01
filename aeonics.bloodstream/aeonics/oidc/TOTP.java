@@ -10,6 +10,7 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
 import aeonics.data.Data;
+import aeonics.entity.Message;
 import aeonics.entity.Registry;
 import aeonics.entity.security.Multifactor;
 import aeonics.entity.security.User;
@@ -44,6 +45,29 @@ public class TOTP
 		return null;
 	}
 
+	/**
+	 * Returns the user waiting for its second factor on a pending sign-in code. A code that is unknown, has no such user,
+	 * or is already signed in is refused, and a code that names no user any more is ended.
+	 * @param code the pending sign-in code
+	 * @param populate whether a user that is not loaded is populated
+	 * @return the user
+	 */
+	private static User.Type signInUser(String code, boolean populate)
+	{
+		Data data = Common.Code.get(code);
+		if( data == null || Common.Code.signedIn(data) )
+			throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "Invalid code"));
+		User.Type user = Registry.of(User.class).get(data.asString("otp_user"));
+		if( user == null && populate )
+			user = Manager.of(Security.class).populate(data.asString("otp_user"));
+		if( user == null )
+		{
+			Common.Code.remove(code);
+			throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "Invalid code"));
+		}
+		return user;
+	}
+	
 	private static final Endpoint.Rest.Type generate = new Endpoint.Rest() { }
 		.template()
 		.summary("Generate TOTP parameters")
@@ -61,17 +85,7 @@ public class TOTP
 				throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "This endpoint must be called using a secure TLS connection."));
 			
 			if( !params.isEmpty("code") )
-			{
-				Data data = Common.Code.get(params.asString("code"));
-				if( data == null )
-					throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "Invalid code"));
-				user = Registry.of(User.class).get(data.asString("otp_user"));
-				if( user == null )
-				{
-					Common.Code.remove(params.asString("code"));
-					throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "Invalid code"));
-				}
-			}
+				user = signInUser(params.asString("code"), false);
 			
 			if( user == User.ANONYMOUS || user == User.SYSTEM )
 				throw new HttpException(403, Data.map().put("error", "invalid_request").put("error_description", "Invalid user"));
@@ -89,6 +103,45 @@ public class TOTP
 		.method("POST")
 		;
 		
+	/**
+	 * Enrolls a user with the TOTP provider: the signed-in user, or the user of a pending sign-in code
+	 * @param params the parameters
+	 * @param user the signed-in user
+	 * @param request the request
+	 * @return an empty answer
+	 */
+	private static Data enrol(Data params, User.Type user, Message request)
+	{
+		if( !request.metadata().asBool("tls") )
+			throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "This endpoint must be called using a secure TLS connection."));
+		
+		if( !params.isEmpty("code") )
+			user = signInUser(params.asString("code"), false);
+		
+		if( user == User.ANONYMOUS || user == User.SYSTEM )
+			throw new HttpException(403, Data.map().put("error", "invalid_request").put("error_description", "Invalid user"));
+		
+		// a user enrolls once per type of second factor
+		Multifactor.Type m = provider();
+		if( m != null )
+		{
+			// checked and enrolled in one step: two enrolments at once cannot both pass
+			synchronized(user.lock())
+			{
+				if( Multifactor.enrolled(user, m.type()) )
+					throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "Already enrolled"));
+				
+				if( !m.blank(user, Data.map().put("secret", params.asString("secret")), params.get("check")) )
+					throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "Invalid verification code"));
+				
+				m.enroll(user, Data.map().put("secret", params.asString("secret")));
+				return Data.empty();
+			}
+		}
+		
+		throw new HttpException(500, Data.map().put("error", "server_error").put("error_description", "Multifactor provider not available"));
+	}
+	
 	private static final Endpoint.Rest.Type register = new Endpoint.Rest() { }
 		.template()
 		.summary("Enroll with TOTP")
@@ -130,44 +183,8 @@ public class TOTP
 		.<Rest.Type>cast()
 		.process((params, user, request) ->
 		{
-			if( !request.metadata().asBool("tls") )
-				throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "This endpoint must be called using a secure TLS connection."));
-			
-			if( !params.isEmpty("code") )
-			{
-				Data data = Common.Code.get(params.asString("code"));
-				if( data == null )
-					throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "Invalid code"));
-				user = Registry.of(User.class).get(data.asString("otp_user"));
-				if( user == null )
-				{
-					Common.Code.remove(params.asString("code"));
-					throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "Invalid code"));
-				}
-			}
-			
-			if( user == User.ANONYMOUS || user == User.SYSTEM )
-				throw new HttpException(403, Data.map().put("error", "invalid_request").put("error_description", "Invalid user"));
-			
-			// a user enrolls once per type of second factor
-			Multifactor.Type m = provider();
-			if( m != null )
-			{
-				// checked and enrolled in one step: two enrolments at once cannot both pass
-				synchronized(user.lock())
-				{
-					if( Multifactor.enrolled(user, m.type()) )
-						throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "Already enrolled"));
-					
-					if( !m.blank(user, Data.map().put("secret", params.asString("secret")), params.get("check")) )
-						throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "Invalid verification code"));
-					
-					m.enroll(user, Data.map().put("secret", params.asString("secret")));
-					return Data.empty();
-				}
-			}
-			
-			throw new HttpException(500, Data.map().put("error", "server_error").put("error_description", "Multifactor provider not available"));
+			// on a pending sign-in, the code is checked and the user enrolled within one step of that sign-in
+			synchronized( Common.lock(params.asString("code")) ) { return enrol(params, user, request); }
 		})
 		.url("/oauth/otp/register")
 		.method("POST")
@@ -227,19 +244,7 @@ public class TOTP
 				throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "This endpoint must be called using a secure TLS connection."));
 			
 			if( !params.isEmpty("code") )
-			{
-				Data data = Common.Code.get(params.asString("code"));
-				if( data == null )
-					throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "Invalid code"));
-				user = Registry.of(User.class).get(data.asString("otp_user"));
-				if( user == null )
-					user = Manager.of(Security.class).populate(data.asString("otp_user"));
-				if( user == null )
-				{
-					Common.Code.remove(params.asString("code"));
-					throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "Invalid code"));
-				}
-			}
+				user = signInUser(params.asString("code"), true);
 			
 			return Data.map().put("exists", Multifactor.enrolled(user));
 		})

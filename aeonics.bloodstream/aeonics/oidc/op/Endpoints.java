@@ -71,16 +71,6 @@ public class Endpoints
 	}
 	
 	/**
-	 * Tells whether a pending code already has its signed-in user, or its consent
-	 * @param data the state of the code
-	 * @return whether the sign-in of the code is done
-	 */
-	private static boolean signedIn(Data data)
-	{
-		return data.asBool("consented") || (!data.isEmpty("user") && !User.ANONYMOUS.id().equals(data.asString("user")));
-	}
-	
-	/**
 	 * The validity of an access token: OP_ACCESS_TOKEN_TTL, but never beyond the end of its session,
 	 * OP_REFRESH_TOKEN_TTL after the sign-in
 	 * @param since the start of the session in milliseconds
@@ -318,6 +308,12 @@ public class Endpoints
 	{
 		public Data process(Data params, User.Type user, Message request)
 		{
+			// a step of the sign-in reads its code, checks it and writes it back: one step at a time per code
+			synchronized( Common.lock(params.asString("code")) ) { return step(params, user, request); }
+		}
+		
+		private Data step(Data params, User.Type user, Message request)
+		{
 			if( !request.metadata().asBool("tls") )
 				throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "This endpoint must be called using a secure TLS connection."));
 			
@@ -337,7 +333,7 @@ public class Endpoints
 			}
 			
 			// a code is signed in once: a second login is refused and ends the code
-			if( signedIn(data) || !data.isEmpty("otp_user") )
+			if( Common.Code.signedIn(data) || !data.isEmpty("otp_user") )
 			{
 				Common.Code.remove(code);
 				throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "Invalid code"));
@@ -452,6 +448,12 @@ public class Endpoints
 	{
 		public Data process(Data params, User.Type user, Message request)
 		{
+			// a step of the sign-in reads its code, checks it and writes it back: one step at a time per code
+			synchronized( Common.lock(params.asString("code")) ) { return step(params, user, request); }
+		}
+		
+		private Data step(Data params, User.Type user, Message request)
+		{
 			if( !request.metadata().asBool("tls") )
 				throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "This endpoint must be called using a secure TLS connection."));
 			
@@ -471,7 +473,7 @@ public class Endpoints
 			}
 			
 			// a code is signed in once: a code already signed in or consented is refused and ends
-			if( signedIn(data) )
+			if( Common.Code.signedIn(data) )
 			{
 				Common.Code.remove(code);
 				throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "Invalid code"));
@@ -537,6 +539,12 @@ public class Endpoints
 	private static class consent_ extends Endpoint.Rest.Type
 	{
 		public Data process(Data params, User.Type user, Message request) throws Exception
+		{
+			// a step of the sign-in reads its code, checks it and writes it back: one step at a time per code
+			synchronized( Common.lock(params.asString("code")) ) { return step(params, user, request); }
+		}
+		
+		private Data step(Data params, User.Type user, Message request) throws Exception
 		{
 			if( !request.metadata().asBool("tls") )
 				throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "This endpoint must be called using a secure TLS connection."));
