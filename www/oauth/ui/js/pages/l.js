@@ -345,7 +345,8 @@ class LoginPage extends Page
 		// the one-time code and the state leave the address bar: the page stands for the pending code again
 		try { history.replaceState(null, document.title, location.pathname + '?code=' + encodeURIComponent(this.code)); } catch(e) { /* ignore */ }
 
-		if( !error && (!verifier || !once || returned !== expected) ) error = 'invalid_state';
+		// a return that does not carry the state of the sign-in of this tab is refused, whatever it says
+		if( !verifier || returned !== expected || (!error && !once) ) error = 'invalid_state';
 		if( error )
 		{
 			this.dom.appendChild(Node.div({id: 'login_panel'}, [

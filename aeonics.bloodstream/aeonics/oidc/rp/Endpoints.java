@@ -362,15 +362,16 @@ public class Endpoints
 				// config and the login claims
 				op.provision(user, claims);
 
-				// an app registered with its own scopes gets a token of these scopes; any other app gets the platform
-				// access token of a platform sign-in, or a token for the http api otherwise
+				// an app registered with its own scopes gets a token of these scopes, alongside the other tokens of the user
+				// and as long as a sign-in token of the platform provider; any other app gets the platform access token of
+				// a platform sign-in, or a token for the http api otherwise
 				String token = null;
 				Data scopes = relayState.get("app_scopes");
 				if( scopes != null && scopes.isList() && !scopes.isEmpty() )
 				{
 					String[] names = new String[scopes.size()];
 					for( int k = 0; k < names.length; k++ ) names[k] = scopes.get(k).asString();
-					token = Manager.of(Security.class).generateToken(user, op.accessTokenTtl() * 1000L, true, names).value();
+					token = Manager.of(Security.class).generateToken(user, Common.OP_ACCESS_TOKEN_TTL * 1000L, false, names).value();
 				}
 				else if( jwt.asString("iss").equals(Common.OP_ISSUER_URL) )
 					token = response.asString("access_token");
@@ -565,13 +566,19 @@ public class Endpoints
 			String clientId = params.asString("client_id");
 			if( clientId == null || clientId.isBlank() ) clientId = Manager.of(Security.class).randomHash();
 
+			// no scopes is an empty list, whether the parameter is left out or empty
 			Data scopes = Data.list();
-			for( Data scope : params.get("scopes") )
+			if( params.isList("scopes") )
 			{
-				if( !scope.isString() || !StringUtils.isAlphaNum(scope.asString()) )
-					throw new HttpException(422, "Invalid scope");
-				scopes.add(scope.asString());
+				for( Data scope : params.get("scopes") )
+				{
+					if( !scope.isString() || !StringUtils.isAlphaNum(scope.asString()) )
+						throw new HttpException(422, "Invalid scope");
+					scopes.add(scope.asString());
+				}
 			}
+			else if( !params.isEmpty("scopes") )
+				throw new HttpException(422, "Invalid scope");
 
 			Common.App.put(clientId, Data.map()
 				.put("client_id", clientId)
