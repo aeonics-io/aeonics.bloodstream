@@ -4,6 +4,7 @@ import java.util.Collection;
 
 import aeonics.data.Data;
 import aeonics.entity.Entity;
+import aeonics.entity.Message;
 import aeonics.entity.Registry;
 import aeonics.entity.security.Group;
 import aeonics.entity.security.Multifactor;
@@ -401,10 +402,22 @@ public class Security
 		.method("GET")
 		;
 		
+	/**
+	 * Refuses a request made with a token the OIDC provider issued to a client application: a client acts within what
+	 * the user granted it, and minting the keys of the user is never part of it
+	 * @param request the request
+	 */
+	private static void refuseClientToken(Message request)
+	{
+		Object token = request.metadata().get("token").get();
+		if( token instanceof Token && Common.Issued.client(((Token) token).value()) != null )
+			throw new HttpException(403, "A client application cannot create or rotate the tokens of the user");
+	}
+	
 	private static final Endpoint.Rest.Type selfTokenGenerate = new Endpoint.Rest() { }
 		.template()
 		.summary("Generate api key")
-		.description("This endpoint generates and returns a bearer token (api key) for the current user with the specified scopes.")
+		.description("This endpoint generates and returns a bearer token (api key) for the current user with the specified scopes. A user enrolled with a second factor gives its proof, and a token issued to a client application is refused.")
 		.add(new Parameter("scopes")
 			.summary("Scopes")
 			.description("List of token scopes to include in the token")
@@ -418,12 +431,23 @@ public class Security
 			.rule(Parameter.Rule.INTEGER)
 			.optional(true)
 			.defaultValue(0))
+		.add(new Parameter("mfa")
+			.summary("Second factor")
+			.description("The second factor proof of the user, a map such as {\"code\": \"123456\"} for its current code, required when the user is enrolled with a second factor.")
+			.format(Parameter.Format.JSON)
+			.rule(Parameter.Rule.JSON_MAP)
+			.optional(true))
 		.create()
 		.<Rest.Type>cast()
-		.process((data, user) ->
+		.process((data, user, request) ->
 		{
+			refuseClientToken(request);
 			Data scopes = data.get("scopes");
 			if( scopes.isEmpty() ) throw new HttpException(400, "Missing scopes");
+			// a token does not prove its holder has the second factor: a new key asks for its proof
+			if( Multifactor.enrolled(user) && !Manager.of(aeonics.manager.Security.class).confirm(user, data.get("mfa")) )
+				throw new HttpException(403, "Invalid multifactor confirmation");
+			
 			String[] list = new String[scopes.size()];
 			for( int i = 0; i < list.length; i++ )
 				list[i] = scopes.asString(i);
@@ -468,17 +492,24 @@ public class Security
 	private static final Endpoint.Rest.Type selfTokenRotate = new Endpoint.Rest() { }
 		.template()
 		.summary("Rotate api key")
-		.description("This endpoint rotates the specified token for the current user, the new value is returned.")
+		.description("This endpoint rotates the specified token for the current user, the new value is returned. A user enrolled with a second factor gives its proof, and a token issued to a client application is refused.")
 		.add(new Parameter("token")
 			.summary("Token")
 			.description("The token to rotate")
 			.format(Parameter.Format.TEXT)
 			.rule(Parameter.Rule.HEXA)
 			.optional(false))
+		.add(new Parameter("mfa")
+			.summary("Second factor")
+			.description("The second factor proof of the user, a map such as {\"code\": \"123456\"} for its current code, required when the user is enrolled with a second factor.")
+			.format(Parameter.Format.JSON)
+			.rule(Parameter.Rule.JSON_MAP)
+			.optional(true))
 		.create()
 		.<Rest.Type>cast()
-		.process((data, user) ->
+		.process((data, user, request) ->
 		{
+			refuseClientToken(request);
 			Collection<Token> tokens = Manager.of(aeonics.manager.Security.class).listTokens(user);
 			Token token = tokens.stream()
 				.filter(t -> t.value().equals(data.asString("token")))
@@ -487,6 +518,10 @@ public class Security
 			
 			if( token == null )
 				throw new HttpException(400, "Invalid token");
+			
+			// a token does not prove its holder has the second factor: a new key value asks for its proof
+			if( Multifactor.enrolled(user) && !Manager.of(aeonics.manager.Security.class).confirm(user, data.get("mfa")) )
+				throw new HttpException(403, "Invalid multifactor confirmation");
 			
 			Token rotate = Manager.of(aeonics.manager.Security.class).generateToken(user, token.validity(), false, token.scopes().toArray(new String[0]));
 			Manager.of(aeonics.manager.Security.class).revokeToken(token);
