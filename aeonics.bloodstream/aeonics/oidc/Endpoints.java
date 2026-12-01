@@ -44,7 +44,7 @@ public class Endpoints
 		.template()
 		.summary("Lists the active authentication providers")
 		.description("This endpoint returns the list of active authentication providers. It answers callers that are not signed in, "
-			+ "so it never depends on a user: it does not tell which logins exist nor which providers they are bound to.")
+			+ "so it never depends on a user: it tells neither which logins exist nor which providers they are bound to.")
 		.add(new Parameter("force").optional(true).min(1).max(100)
 			.summary("Forced provider")
 			.description("If this parameter is specified, it forces to return only the specified provider.")
