@@ -42,13 +42,9 @@ public class Endpoints
 	
 	private static final Endpoint.Rest.Type providers = new Endpoint.Rest() { }
 		.template()
-		.summary("Lists the authentication providers enabled for the specified user")
-		.description("This endpoint returns the lists of authentication providers enabled for the specified login.")
-		.add(new Parameter("login").optional(true).min(1).max(100)
-			.summary("The user login")
-			.description("The user login.")
-			.format(Parameter.Format.TEXT)
-			)
+		.summary("Lists the active authentication providers")
+		.description("This endpoint returns the list of active authentication providers. It answers callers that are not signed in, "
+			+ "so it never depends on a user: it tells neither which logins exist nor which providers they are bound to.")
 		.add(new Parameter("force").optional(true).min(1).max(100)
 			.summary("Forced provider")
 			.description("If this parameter is specified, it forces to return only the specified provider.")
@@ -60,12 +56,11 @@ public class Endpoints
 		{
 			Data list = Data.list();
 			
-			boolean allUsers = parameters.isEmpty("login");
 			boolean allProviders = parameters.isEmpty("force");
 			
 			for( Provider.Type p : Registry.of(Provider.class) )
 			{
-				if( p.valueOf("active").asBool() && (allUsers || p.supports(parameters.asString("login"))) && (allProviders || p.id().equals(parameters.asString("force"))) )
+				if( p.valueOf("active").asBool() && (allProviders || p.id().equals(parameters.asString("force"))) )
 				{
 					list.add(Data.map()
 						.put("id", p.id())
