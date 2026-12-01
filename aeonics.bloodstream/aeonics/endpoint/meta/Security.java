@@ -131,7 +131,7 @@ public class Security
 		.description("This endpoint starts linking an external sign-in provider to the current user. It returns a one-time ticket "
 			+ "to pass as the link parameter of a PKCE provider sign-in (/oidc/login). The binding is made only when the code of that "
 			+ "sign-in is redeemed at /oidc/token with its PKCE verifier and the same bearer token that asked for the ticket. "
-			+ "The ticket expires with the sign-in requests.")
+			+ "The ticket expires with the sign-in requests. A token issued to a client application is refused.")
 		.add(new Parameter("provider")
 			.summary("Provider")
 			.description("The id of the external provider to link")
@@ -142,6 +142,7 @@ public class Security
 		.<Rest.Type>cast()
 		.process((data, user, request) ->
 		{
+			refuseClientToken(request);
 			// the link is tied to the token that asks for it: only that session can complete it
 			String token = Common.bearerHash(request);
 			if( user == null || user == User.ANONYMOUS || token == null ) throw new HttpException(401);
@@ -404,14 +405,14 @@ public class Security
 		
 	/**
 	 * Refuses a request made with a token the OIDC provider issued to a client application: a client acts within what
-	 * the user granted it, and minting the keys of the user is never part of it
+	 * the user granted it, and minting the keys of the user or linking an identity to its account is never part of it
 	 * @param request the request
 	 */
 	private static void refuseClientToken(Message request)
 	{
 		Object token = request.metadata().get("token").get();
 		if( token instanceof Token && Common.Issued.client(((Token) token).value()) != null )
-			throw new HttpException(403, "A client application cannot create or rotate the tokens of the user");
+			throw new HttpException(403, "Not allowed with a token issued to a client application");
 	}
 	
 	private static final Endpoint.Rest.Type selfTokenGenerate = new Endpoint.Rest() { }
