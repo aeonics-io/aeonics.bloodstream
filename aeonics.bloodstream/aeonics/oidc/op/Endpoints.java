@@ -333,7 +333,7 @@ public class Endpoints
 			}
 			
 			// a code is signed in once: a second login is refused and ends the code
-			if( Common.Code.signedIn(data) || !data.isEmpty("otp_user") )
+			if( Common.Code.signedIn(data) || !data.isEmpty("mfa_user") )
 			{
 				Common.Code.remove(code);
 				throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "Invalid code"));
@@ -388,7 +388,7 @@ public class Endpoints
 			
 			if( Multifactor.required(user) )
 			{
-				data.put("otp_user", user.id());
+				data.put("mfa_user", user.id());
 				Common.Code.put(code, data);
 				
 				return redirectResponse(Common.OP_ISSUER_URL + "/oauth/ui/mfa?code=" + code);
@@ -444,7 +444,7 @@ public class Endpoints
 		.method("POST")
 		;
 		
-	private static class otp_ extends Endpoint.Rest.Type
+	private static class mfa_ extends Endpoint.Rest.Type
 	{
 		public Data process(Data params, User.Type user, Message request)
 		{
@@ -479,7 +479,7 @@ public class Endpoints
 				throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "Invalid code"));
 			}
 			
-			user = Registry.of(User.class).get(data.asString("otp_user"));
+			user = Registry.of(User.class).get(data.asString("mfa_user"));
 			if( user == null )
 			{
 				Common.Code.remove(code);
@@ -494,7 +494,7 @@ public class Endpoints
 			}
 			else
 			{
-				// otp success -> redirect to consent
+				// second factor success -> redirect to consent
 				data.put("user", user.id());
 				if( !data.containsKey("signin_token") )
 					data.put("signin_token", Manager.of(Security.class).generateToken(user, Common.OP_ACCESS_TOKEN_TTL * 1000L, false, "signin").value());
@@ -512,12 +512,12 @@ public class Endpoints
 		}
 	}
 		
-	private static final Endpoint.Rest.Type otp = new Endpoint.Rest() { }
-		.target(otp_.class)
-		.creator(otp_::new)
+	private static final Endpoint.Rest.Type mfa = new Endpoint.Rest() { }
+		.target(mfa_.class)
+		.creator(mfa_::new)
 		.template()
-		.summary("Handles OTP verification.")
-		.description("Manages the MFA OTP verification and redirects to the consent page if succeeded.")
+		.summary("Handles the second factor verification.")
+		.description("Checks the second factor proof of the user signing in and redirects to the consent page when it succeeds.")
 		.add(new Parameter("code")
 			.summary("The authorization code")
 			.description("The authorization code that was obtained from the authorize flow.")
@@ -532,7 +532,7 @@ public class Endpoints
 			.rule(Parameter.Rule.JSON_MAP))
 		.create()
 		.<Endpoint.Rest.Type>cast()
-		.url("/oauth/otp")
+		.url("/oauth/mfa")
 		.method("POST")
 		;
 

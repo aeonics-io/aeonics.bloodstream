@@ -16,7 +16,7 @@ class MfaPage extends Page
 	 *     1.1) if no, register now then go to 2
 	 *     1.2) if yes, go to 2
 	 *
-	 * 2) prompt for mfa and submit to /oauth/otp
+	 * 2) prompt for mfa and submit to /oauth/mfa
 	 */
 	async show()
 	{
@@ -77,7 +77,7 @@ class MfaPage extends Page
 		var div = document.getElementById('mfa_panel');
 		while(div.firstChild) div.firstChild.remove();
 		
-		Ajax.get("/oauth/otp/exists", {data: {code: this.code}}).then((response) =>
+		Ajax.get("/oauth/mfa/exists", {data: {code: this.code}}).then((response) =>
 		{
 			if( !response.response.hasOwnProperty("exists") )
 			{
@@ -118,7 +118,7 @@ class MfaPage extends Page
 				Ajax.post("/oauth/otp/generate", {data: {code: self.code}}).then((response) =>
 				{
 					var m = null
-					var input = Node.input({type: 'text', placeholder: Translator.get('mfa.otp'), keydown: function(e) { if( e.key === 'Enter' ) { m.ok(); e.stopImmediatePropagation(); e.preventDefault(); return false; } }});
+					var input = Node.input({type: 'text', placeholder: Translator.get('mfa.code'), keydown: function(e) { if( e.key === 'Enter' ) { m.ok(); e.stopImmediatePropagation(); e.preventDefault(); return false; } }});
 					m = Modal.alert([
 						Translator.get('mfa.qrcode'),
 						Node.p({className: "qr"}, QRCode({msg: response.response.url, pad: 6, dim: 256, pal: ['#000', '#fff'], ecb: 0, ecl: 'M'})),
@@ -160,16 +160,16 @@ class MfaPage extends Page
 		
 		div.append(
 			Node.p(Translator.get("mfa.auth")),
-			Node.input({type: 'text', id: 'form_otp', placeholder: Translator.get('mfa.otp'), keydown: function(e) { if(this.value.length > 0 && (e.key === 'Enter' || e.keyCode === 13)) this.nextSibling.click(); }}),
+			Node.input({type: 'text', id: 'form_mfa', placeholder: Translator.get('mfa.code'), keydown: function(e) { if(this.value.length > 0 && (e.key === 'Enter' || e.keyCode === 13)) this.nextSibling.click(); }}),
 			Node.button({className: 'raised', click: function(e)
 			{
 				e.stopImmediatePropagation();
 				e.preventDefault();
-				var o = document.getElementById('form_otp').value;
+				var o = document.getElementById('form_mfa').value;
 				if( !o ) return;
 				
 				div.classList.add('wait');
-				div.append(Node.form({id: 'form_form', action: '/oauth/otp', method: 'POST', enctype: 'application/x-www-form-urlencoded', style: {display: 'none'}}, [
+				div.append(Node.form({id: 'form_form', action: '/oauth/mfa', method: 'POST', enctype: 'application/x-www-form-urlencoded', style: {display: 'none'}}, [
 					Node.input({type: 'hidden', value: self.code, name: 'code'}),
 					Node.input({type: 'hidden', value: JSON.stringify({code: o}), name: 'mfa'})
 				]));

@@ -113,9 +113,9 @@ public class Main extends Plugin
 				.optional(true)
 				.defaultValue("Local System"));
 		
-		c.declare(Security.class, new Parameter("otp.initialized")
-			.summary("Default OTP has been initialized")
-			.description("This parameter defines if the default MFA has already been initialized (true) or if it should done when starting the run phase (false)."
+		c.declare(Security.class, new Parameter("oidc.initialized")
+			.summary("First boot initialized")
+			.description("This parameter defines if the first boot setup (default policies and storages) has already been done (true) or if it should be done when starting the run phase (false)."
 				+ " This is normally set by the system to detect an initial snapshot.")
 			.format(Parameter.Format.BOOLEAN)
 			.rule(Parameter.Rule.BOOLEAN)
@@ -234,7 +234,7 @@ public class Main extends Plugin
 	 */
 	private void createDefaultPolicies()
 	{
-		if( Manager.of(Config.class).get(Security.class, "otp.initialized").asBool() ) return;
+		if( Manager.of(Config.class).get(Security.class, "oidc.initialized").asBool() ) return;
 		
 		// restrict access to /api/meta and /api/admin
 		Rule.Type rule = new Rule.And().template().create()
@@ -341,7 +341,7 @@ public class Main extends Plugin
 		});
 		Manager.of(Timeout.class).watch(Common.tracker);
 		
-		if( !c.get(Security.class, "otp.initialized").asBool() )
+		if( !c.get(Security.class, "oidc.initialized").asBool() )
 		{
 			// set and save the monitoring storage
 			Storage.Type monitor = new Storage.File().template().create(Data.map().put("parameters", Data.map().put("root", Manager.of(Config.class).get(Monitor.class, "path")))).name("Monitor statistics");
@@ -351,7 +351,7 @@ public class Main extends Plugin
 			Storage.Type securityStorage = new Storage.File().template().create(Data.map().put("parameters", Data.map().put("root", Manager.of(Config.class).get(Security.class, "path")))).name("Security storage");
 			c.set(Security.class, "oidc.op.storage", Data.of(securityStorage.id()));
 			c.set(Security.class, "token.storage", Data.of(securityStorage.id()));
-			c.set(Security.class, "otp.initialized", Data.of(true));
+			c.set(Security.class, "oidc.initialized", Data.of(true));
 			
 			// set the security storage to be the same as the security storage
 			c.set(Vault.class, "storage", Data.of(securityStorage.id()));

@@ -356,13 +356,13 @@ public class Security
 			// nothing to opt out of when the user is not enrolled with it; the proof of any factor of the user proves the ownership
 			if( !factor.enrolled(user) ) return Data.map().put("success", true);
 			if( !Manager.of(aeonics.manager.Security.class).confirm(user, data.get("mfa")) )
-				throw new HttpException(403, "OTP code mismatch");
+				throw new HttpException(403, "Second factor proof mismatch");
 
 			factor.forget(user);
 
 			return Data.map().put("success", true);
 		})
-		.url("/api/security/me/otp")
+		.url("/api/security/me/mfa")
 		.method("DELETE")
 		;
 		

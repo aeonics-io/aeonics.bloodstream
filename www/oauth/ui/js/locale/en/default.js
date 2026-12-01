@@ -45,7 +45,7 @@ export default {
 	'mfa.ready': "I am ready",
 	'mfa.qrcode': "Scan this QR-Code with your authenticator app:",
 	'mfa.auth': "Multifactor verification",
-	'mfa.otp': "Code",
+	'mfa.code': "Code",
 	'mfa.login': "Validate",
 	
 	'consent.error.fetch': "The required information could not be fetched at this time. Please try again or contact your system administrator.",
