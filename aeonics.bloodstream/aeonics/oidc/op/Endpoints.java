@@ -893,6 +893,11 @@ public class Endpoints
 			if( response_type.contains("id_token") && params.isEmpty("nonce") )
 				return redirectError(c, "invalid_request", "Missing nonce", params.asString("state"), flow.equals("implicit"));
 			
+			// a missing method is plain, any other than S256 or plain is refused here (RFC 7636 sec. 4.4.1)
+			String method = params.asString("code_challenge_method");
+			if( !method.isEmpty() && !method.equals("plain") && !method.equals("S256") )
+				return redirectError(c, "invalid_request", "Unsupported code_challenge_method", params.asString("state"), flow.equals("implicit"));
+			
 			String code = Manager.of(Security.class).randomHash();
 			
 			Common.Code.put(code, Data.map()
@@ -969,7 +974,7 @@ public class Endpoints
             .format(Parameter.Format.TEXT))
 	    .add(new Parameter("code_challenge_method")
             .summary("The code challenge method")
-            .description("If the identity provider requires it, the code challenge method.")
+            .description("If the identity provider requires it, the code challenge method: 'S256' or 'plain' (default).")
             .optional(true).defaultValue("plain")
             .format(Parameter.Format.TEXT))
 	    ;
