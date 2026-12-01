@@ -42,9 +42,20 @@ public class Common
 			return MessageDigest.isEqual(verifier.getBytes(StandardCharsets.US_ASCII), challenge.getBytes(StandardCharsets.US_ASCII));
 		if( !"S256".equals(method) ) return false;
 
-		MessageDigest md = MessageDigest.getInstance("SHA-256");
-		String computed = Base64.getUrlEncoder().withoutPadding().encodeToString(md.digest(verifier.getBytes(StandardCharsets.US_ASCII)));
+		String computed = pkceChallenge(verifier);
 		return MessageDigest.isEqual(computed.getBytes(StandardCharsets.US_ASCII), challenge.getBytes(StandardCharsets.US_ASCII));
+	}
+	
+	/**
+	 * The S256 challenge of a PKCE verifier: BASE64URL(SHA256(ASCII(code_verifier))), without padding (RFC 7636 section 4.2)
+	 * @param verifier the verifier
+	 * @return the challenge
+	 * @throws Exception if SHA-256 is not available
+	 */
+	public static String pkceChallenge(String verifier) throws Exception
+	{
+		MessageDigest md = MessageDigest.getInstance("SHA-256");
+		return Base64.getUrlEncoder().withoutPadding().encodeToString(md.digest(verifier.getBytes(StandardCharsets.US_ASCII)));
 	}
 	
 	/**
