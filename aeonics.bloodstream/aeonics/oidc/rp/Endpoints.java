@@ -2,6 +2,7 @@ package aeonics.oidc.rp;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.security.PublicKey;
 import java.security.Signature;
 import java.time.ZoneOffset;
@@ -249,6 +250,13 @@ public class Endpoints
 					relayState.put("referer", referer);
 				}
 
+				// the code and the id_token of the provider are bound to this sign-in: the PKCE verifier stays with the
+				// sign-in and the provider only sees its S256 challenge, the nonce must come back in the id_token
+				String verifier = Manager.of(Security.class).randomHash();
+				String nonce = Manager.of(Security.class).randomHash();
+				relayState.put("op_verifier", verifier).put("op_nonce", nonce);
+				String opChallenge = Common.pkceChallenge(verifier);
+
 				String state = "ae-" + Manager.of(Security.class).randomHash();
 				Common.Code.put(state, relayState);
 					
@@ -261,6 +269,9 @@ public class Endpoints
 						+ "&redirect_uri=" + java.net.URLEncoder.encode(((OidcProvider.Type)p).redirectUri(), StandardCharsets.UTF_8)
 						+ "&scope=" + java.net.URLEncoder.encode(((OidcProvider.Type)p).scopes(), StandardCharsets.UTF_8).replace("+", "%20")
 						+ "&state=" + state
+						+ "&nonce=" + nonce
+						+ "&code_challenge=" + opChallenge
+						+ "&code_challenge_method=S256"
 						));
 			}
 			catch(Exception e)
@@ -360,6 +371,7 @@ public class Endpoints
 						.put("redirect_uri", op.redirectUri())
 						.put("client_id", op.clientId())
 						.put("client_secret", op.clientSecret())
+						.put("code_verifier", relayState.asString("op_verifier"))
 						, null, "POST", 0, tokenUrl.startsWith(Common.OP_ISSUER_URL) ? Http.trustAll() : null);
 				}
 				catch(Http.Error e)
@@ -371,6 +383,11 @@ public class Endpoints
 				Data jwt = null;
 				try { jwt = checkJwt(op, response.asString("id_token")); }
 				catch(Exception e) { return redirectClientError(relayState, "invalid_token"); }
+				
+				// an id_token of another sign-in is refused
+				if( relayState.isEmpty("op_nonce") || !MessageDigest.isEqual(relayState.asString("op_nonce").getBytes(StandardCharsets.US_ASCII),
+					jwt.asString("nonce").getBytes(StandardCharsets.US_ASCII)) )
+					return redirectClientError(relayState, "invalid_token");
 
 				// the identity, group and attribute claims this provider reads may not all be embedded in the
 				// id_token, so complete them from the userinfo endpoint before anything reads them
