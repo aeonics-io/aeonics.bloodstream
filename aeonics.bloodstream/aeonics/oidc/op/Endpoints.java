@@ -71,6 +71,16 @@ public class Endpoints
 	}
 	
 	/**
+	 * Tells whether a pending code already has its signed-in user, or its consent
+	 * @param data the state of the code
+	 * @return whether the sign-in of the code is done
+	 */
+	private static boolean signedIn(Data data)
+	{
+		return data.asBool("consented") || (!data.isEmpty("user") && !User.ANONYMOUS.id().equals(data.asString("user")));
+	}
+	
+	/**
 	 * The validity of an access token: OP_ACCESS_TOKEN_TTL, but never beyond the end of its session,
 	 * OP_REFRESH_TOKEN_TTL after the sign-in
 	 * @param since the start of the session in milliseconds
@@ -326,6 +336,13 @@ public class Endpoints
 				throw new HttpException(400, Data.map().put("error", "invalid_client").put("error_description", "Invalid client"));
 			}
 			
+			// a code is signed in once: a second login is refused and ends the code
+			if( signedIn(data) || !data.isEmpty("otp_user") )
+			{
+				Common.Code.remove(code);
+				throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "Invalid code"));
+			}
+			
 			if( !params.isMap("credentials") )
 			{
 				Common.Code.remove(code);
@@ -451,6 +468,13 @@ public class Endpoints
 			{
 				Common.Code.remove(code);
 				throw new HttpException(400, Data.map().put("error", "invalid_client").put("error_description", "Invalid client"));
+			}
+			
+			// a code is signed in once: a code already signed in or consented is refused and ends
+			if( signedIn(data) )
+			{
+				Common.Code.remove(code);
+				throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "Invalid code"));
 			}
 			
 			user = Registry.of(User.class).get(data.asString("otp_user"));
