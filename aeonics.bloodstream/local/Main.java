@@ -55,12 +55,16 @@ public class Main extends Plugin
 	// redirect_uri from this registration so the panel login.js only has to send the client_id
 	private static final String ADMIN_CLIENT_ID = "30aabe1e047a9c371bffebe48da239870f78434e8486ef19753ae3929ad959a9";
 
+	// the OAuth login page is a public PKCE client of the relying party too: an external sign-in gives it a sign-in
+	// token, with which it signs in the pending authorization code of the platform provider
+	private static final String OAUTH_UI_CLIENT_ID = "32c864c9f284b7db82b041bc6d99110b22a36e9f0a8235e172f083bfd1cca1ae";
+
 	private void registerApps()
 	{
 		aeonics.http.Endpoint.Type ep = Registry.of(aeonics.http.Endpoint.class).get("POST /api/admin/oidc/app");
 		if( ep == null )
 		{
-			Manager.of(Logger.class).warning(Security.class, "App registration endpoint unavailable; /admin app not registered");
+			Manager.of(Logger.class).warning(Security.class, "App registration endpoint unavailable; /admin and /oauth/ui apps not registered");
 			return;
 		}
 
@@ -74,6 +78,19 @@ public class Main extends Plugin
 		catch(Exception e)
 		{
 			Manager.of(Logger.class).warning(Security.class, "Could not register /admin app: " + e.getMessage());
+		}
+
+		try
+		{
+			ep.<aeonics.http.Endpoint.Rest.Type>cast().process(Data.map()
+				.put("client_id", OAUTH_UI_CLIENT_ID)
+				.put("redirect_uri", "/oauth/ui/login")
+				.put("name", "OAuth Login")
+				.put("scopes", Data.list().add("signin")));
+		}
+		catch(Exception e)
+		{
+			Manager.of(Logger.class).warning(Security.class, "Could not register /oauth/ui app: " + e.getMessage());
 		}
 	}
 	
