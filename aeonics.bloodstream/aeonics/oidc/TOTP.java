@@ -57,9 +57,9 @@ public class TOTP
 		Data data = Common.Code.get(code);
 		if( data == null || Common.Code.signedIn(data) )
 			throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "Invalid code"));
-		User.Type user = Registry.of(User.class).get(data.asString("otp_user"));
+		User.Type user = Registry.of(User.class).get(data.asString("mfa_user"));
 		if( user == null && populate )
-			user = Manager.of(Security.class).populate(data.asString("otp_user"));
+			user = Manager.of(Security.class).populate(data.asString("mfa_user"));
 		if( user == null )
 		{
 			Common.Code.remove(code);
@@ -217,7 +217,7 @@ public class TOTP
 					totp.add(m);
 			if( totp.isEmpty() ) return null;
 			if( !Manager.of(Security.class).confirm(user, params.get("mfa")) )
-				throw new HttpException(403, Data.map().put("error", "invalid_request").put("error_description", "OTP code mismatch"));
+				throw new HttpException(403, Data.map().put("error", "invalid_request").put("error_description", "Second factor proof mismatch"));
 			for( Multifactor.Type m : totp )
 				m.forget(user);
 			
@@ -229,11 +229,11 @@ public class TOTP
 	
 	private static final Endpoint.Rest.Type exists = new Endpoint.Rest() { }
 		.template()
-		.summary("Check for TOTP")
-		.description("This endpoint can be used to check if the current user has enrolled with TOTP.")
+		.summary("Check for a second factor")
+		.description("This endpoint can be used to check if the current user is enrolled with a second factor.")
 		.add(new Parameter("code")
 			.summary("Authentication code")
-			.description("Instead of providing a direct authentication, this endpoint can be called with a temporary authentication code to check if the target user has enrolled with TOTP.")
+			.description("Instead of providing a direct authentication, this endpoint can be called with a temporary authentication code to check if the target user is enrolled with a second factor.")
 			.optional(true)
 			.format(Parameter.Format.TEXT))
 		.create()
@@ -248,7 +248,7 @@ public class TOTP
 			
 			return Data.map().put("exists", Multifactor.enrolled(user));
 		})
-		.url("/oauth/otp/exists")
+		.url("/oauth/mfa/exists")
 		.method("GET")
 		;
 	
