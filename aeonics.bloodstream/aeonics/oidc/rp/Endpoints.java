@@ -5,9 +5,6 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.PublicKey;
 import java.security.Signature;
-import java.time.ZoneOffset;
-import java.time.ZonedDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.Base64;
 
 import aeonics.entity.Message;
@@ -50,42 +47,6 @@ public class Endpoints
 	}
 
 	/**
-	 * Returns the web origin (scheme and host) serving this request, used as this RP's own origin.
-	 * @param request the incoming request
-	 * @return the origin (e.g. "https://example.com") or null if the host is unknown
-	 */
-	private static String requestOrigin(Message request)
-	{
-		String host = request.content().get("headers").asString("host");
-		if( host == null || host.isBlank() ) return null;
-		return (request.metadata().asBool("tls") ? "https://" : "http://") + host;
-	}
-
-	/**
-	 * Builds a redirect back to the origin that initiated the login, carrying only the error code.
-	 * The referer trust is established when the relay state is created, not here.
-	 * @param referer the origin captured at login initiation
-	 * @param error the error code to surface
-	 * @return the redirect data
-	 */
-	private static Data redirectOrigin(String referer, String error)
-	{
-		String fragment = "";
-		int hash = referer.indexOf('#');
-		if( hash >= 0 ) { fragment = referer.substring(hash); referer = referer.substring(0, hash); }
-
-		String location = referer
-			+ (referer.indexOf('?') < 0 ? "?" : "&")
-			+ "oidc_error=" + java.net.URLEncoder.encode(error == null ? "server_error" : error, StandardCharsets.UTF_8)
-			+ fragment;
-
-		return Data.map()
-			.put("isHttpResponse", true)
-			.put("code", 302)
-			.put("headers", Data.map().put("Location", location));
-	}
-
-	/**
 	 * Builds a plain 302 redirect to the given location.
 	 * @param location the target location
 	 * @return the redirect data
@@ -125,27 +86,21 @@ public class Endpoints
 	}
 	
 	/**
-	 * Surfaces an error back to the initiating client once the relay state is recovered.
-	 * PKCE clients receive an OAuth-style error on their registered redirect_uri; cookie-path
-	 * clients are sent back to their origin with an oidc_error marker.
+	 * Surfaces an error back to the initiating app once the relay state is recovered: an OAuth-style error on its
+	 * registered redirect_uri.
 	 * @param relayState the recovered relay state
 	 * @param error the error code to surface
 	 * @return the redirect data
 	 */
 	private static Data redirectClientError(Data relayState, String error)
 	{
-		if( !relayState.isEmpty("app_client") )
-		{
-			String redirect = relayState.asString("app_redirect");
-			String location = redirect
-				+ (redirect.indexOf('?') < 0 ? "?" : "&")
-				+ "error=" + URLEncoder.encode(error == null ? "server_error" : error, StandardCharsets.UTF_8);
-			if( !relayState.isEmpty("app_state") )
-				location += "&state=" + URLEncoder.encode(relayState.asString("app_state"), StandardCharsets.UTF_8);
-			return redirectResponse(location);
-		}
-		else
-			return redirectOrigin(relayState.asString("referer"), error);
+		String redirect = relayState.asString("app_redirect");
+		String location = redirect
+			+ (redirect.indexOf('?') < 0 ? "?" : "&")
+			+ "error=" + URLEncoder.encode(error == null ? "server_error" : error, StandardCharsets.UTF_8);
+		if( !relayState.isEmpty("app_state") )
+			location += "&state=" + URLEncoder.encode(relayState.asString("app_state"), StandardCharsets.UTF_8);
+		return redirectResponse(location);
 	}
 
 	/**
@@ -207,48 +162,35 @@ public class Endpoints
 					.put("provider", provider)
 					.put("_time", System.currentTimeMillis());
 				
-				// a link ticket, obtained by a signed-in user, binds this sign-in to that user instead of signing in. Only
-				// the PKCE path carries it: the binding waits for the code to be redeemed by the session that asked for it
+				// the token is delivered to a registered app only, through a one-time code it redeems with its PKCE verifier
+				String challenge = params.asString("code_challenge");
+				if( challenge == null || challenge.isBlank() ) return redirectError("invalid_request", "A code_challenge is required");
+				Data app = Common.App.get(params.asString("client_id"));
+				if( app == null ) return redirectError("invalid_request", "Unknown client_id");
+
+				// a missing method is plain (RFC 7636 sec. 4.3)
+				String method = params.asString("code_challenge_method");
+				if( method == null || method.isBlank() ) method = "plain";
+				if( !method.equals("S256") && !method.equals("plain") ) return redirectError("invalid_request", "Unsupported code_challenge_method");
+
+				relayState
+					.put("app_client", params.asString("client_id"))
+					.put("app_redirect", app.asString("redirect_uri"))
+					.put("app_scopes", app.get("scopes"))
+					.put("code_challenge", challenge)
+					.put("code_challenge_method", method)
+					.put("app_state", params.asString("state"));
+				
+				// a link ticket, obtained by a signed-in user, binds this sign-in to that user instead of signing in: the
+				// binding waits for the code to be redeemed by the session that asked for it
 				String link = params.asString("link");
 				if( !link.isBlank() )
 				{
-					String challenge = params.asString("code_challenge");
-					if( challenge == null || challenge.isBlank() ) return redirectError("invalid_request", "A link requires PKCE");
 					Data ticket = link.startsWith(Common.LINK_TICKET_PREFIX) ? Common.Code.remove(link) : null;
 					if( ticket == null || !ticket.asString("provider").equals(p.id())
 						|| ticket.asLong("_time") + Common.OP_AUTH_CODE_TTL * 1000 < System.currentTimeMillis() )
 						return redirectError("invalid_state", "Invalid or expired link ticket");
 					relayState.put("link_user", ticket.asString("link_user")).put("link_token", ticket.asString("link_token"));
-				}
-
-				String challenge = params.asString("code_challenge");
-				if( challenge != null && !challenge.isBlank() )
-				{
-					// PKCE path: the token is delivered to a registered app, not the referer
-					Data app = Common.App.get(params.asString("client_id"));
-					if( app == null ) return redirectError("invalid_request", "Unknown client_id");
-
-					// a missing method is plain (RFC 7636 sec. 4.3)
-					String method = params.asString("code_challenge_method");
-					if( method == null || method.isBlank() ) method = "plain";
-					if( !method.equals("S256") && !method.equals("plain") ) return redirectError("invalid_request", "Unsupported code_challenge_method");
-
-					relayState
-						.put("app_client", params.asString("client_id"))
-						.put("app_redirect", app.asString("redirect_uri"))
-						.put("code_challenge", challenge)
-						.put("code_challenge_method", method)
-						.put("app_state", params.asString("state"));
-				}
-				else
-				{
-					// cookie path: the token is delivered back to the trusted origin that initiated the login
-					String referer = request.content().get("headers").asString("referer");
-					String origin = requestOrigin(request);
-					if( origin == null || referer == null || (!referer.equals(origin) && !referer.startsWith(origin + "/")) )
-						return redirectError("invalid_state", "Untrusted origin");
-
-					relayState.put("referer", referer);
 				}
 
 				// the code and the id_token of the provider are bound to this sign-in: the PKCE verifier stays with the
@@ -288,7 +230,7 @@ public class Endpoints
 		.creator(login_::new)
 		.template()
 		.summary("Initiate OpenID login.")
-		.description("Initiates the connection request to an external OpenID Provider. Without a code_challenge the resulting token is delivered as a cookie to the trusted origin that initiated the login. With a code_challenge the flow uses PKCE and the token is delivered, via a one-time code, to the redirect_uri registered for the given client_id.")
+		.description("Initiates the connection request to an external OpenID Provider. The flow uses PKCE: the resulting token is delivered, via a one-time code, to the redirect_uri registered for the given client_id, which redeems it at /oidc/token with its code verifier.")
 		.add(new Parameter("provider")
 			.summary("The OpenID provider")
 			.description("The ID of the OpenID provider.")
@@ -297,13 +239,13 @@ public class Endpoints
 			.format(Parameter.Format.TEXT))
 		.add(new Parameter("client_id")
 			.summary("The app client id")
-			.description("The id of the registered application that will receive the token. Required when using PKCE (code_challenge).")
-			.optional(true)
+			.description("The id of the registered application that will receive the token.")
+			.optional(false)
 			.format(Parameter.Format.TEXT))
 		.add(new Parameter("code_challenge")
 			.summary("The PKCE code challenge")
-			.description("The PKCE code challenge. When provided, the flow switches from the cookie delivery to the PKCE code delivery.")
-			.optional(true).min(43).max(128)
+			.description("The PKCE code challenge of the application.")
+			.optional(false).min(43).max(128)
 			.format(Parameter.Format.TEXT))
 		.add(new Parameter("code_challenge_method")
 			.summary("The PKCE code challenge method")
@@ -338,18 +280,18 @@ public class Endpoints
 				if( state == null || state.isBlank() ) return redirectError("invalid_state", "Invalid OIDC state");
 
 				Data relayState = Common.Code.remove(state);
-				if( relayState == null || (relayState.isEmpty("referer") && relayState.isEmpty("app_client")) ) return redirectError("invalid_state", "Missing or expired request");
+				if( relayState == null || relayState.isEmpty("app_client") ) return redirectError("invalid_state", "Missing or expired request");
+				// a sign-in lasts as long as an authorization code
+				if( relayState.asLong("_time") + Common.OP_AUTH_CODE_TTL * 1000L < System.currentTimeMillis() )
+					return redirectError("invalid_state", "Missing or expired request");
 
 				// instance-local app: a single leading-slash path is resolved against the local issuer
-				if( !relayState.isEmpty("app_client") )
+				String appRedirect = relayState.asString("app_redirect");
+				if( appRedirect.startsWith("/") )
 				{
-					String appRedirect = relayState.asString("app_redirect");
-					if( appRedirect.startsWith("/") )
-					{
-						if( appRedirect.length() > 1 && (appRedirect.charAt(1) == '/' || appRedirect.charAt(1) == '\\') )
-							return redirectError("invalid_request", "Invalid redirect_uri");
-						relayState.put("app_redirect", Common.OP_ISSUER_URL + appRedirect);
-					}
+					if( appRedirect.length() > 1 && (appRedirect.charAt(1) == '/' || appRedirect.charAt(1) == '\\') )
+						return redirectError("invalid_request", "Invalid redirect_uri");
+					relayState.put("app_redirect", Common.OP_ISSUER_URL + appRedirect);
 				}
 
 				if( !params.isEmpty("error") ) return redirectClientError(relayState, params.asString("error"));
@@ -398,7 +340,6 @@ public class Endpoints
 				// session that asked for the link redeems it with its PKCE verifier and its token
 				if( !relayState.isEmpty("link_user") )
 				{
-					if( relayState.isEmpty("app_client") ) return redirectClientError(relayState, "invalid_request");
 					return redirectAppCode(relayState, Data.map()
 						.put("link_user", relayState.asString("link_user"))
 						.put("link_token", relayState.asString("link_token"))
@@ -421,38 +362,24 @@ public class Endpoints
 				// config and the login claims
 				op.provision(user, claims);
 
+				// an app registered with its own scopes gets a token of these scopes; any other app gets the platform
+				// access token of a platform sign-in, or a token for the http api otherwise
 				String token = null;
-				if( jwt.asString("iss").equals(Common.OP_ISSUER_URL) )
+				Data scopes = relayState.get("app_scopes");
+				if( scopes != null && scopes.isList() && !scopes.isEmpty() )
+				{
+					String[] names = new String[scopes.size()];
+					for( int k = 0; k < names.length; k++ ) names[k] = scopes.get(k).asString();
+					token = Manager.of(Security.class).generateToken(user, op.accessTokenTtl() * 1000L, true, names).value();
+				}
+				else if( jwt.asString("iss").equals(Common.OP_ISSUER_URL) )
 					token = response.asString("access_token");
 				else
 					token = Manager.of(Security.class).generateToken(user, op.accessTokenTtl() * 1000L, true, "topic", "http").value();
 
-				// PKCE path: deliver a one-time code to the registered redirect_uri; the app
-				// exchanges it for the token at /oidc/token, so the token never transits the url
-				if( !relayState.isEmpty("app_client") )
-					return redirectAppCode(relayState, Data.map().put("token", token));
-
-				// cookie path: deliver the token to the trusted origin that initiated the login
-				String referer = relayState.asString("referer");
-				int start_host = referer.indexOf("//")+2;
-				int start_path = referer.indexOf("/", start_host);
-				int end_path = referer.indexOf("/", start_path+1);
-				String hostname = referer.substring(start_host, start_path > 0 ? start_path : referer.length());
-				String path = start_path < 0 ? "/" : referer.substring(start_path, end_path > 0 ? end_path : referer.length());
-				
-				return Data.map()
-					.put("isHttpResponse", true)
-					.put("code", 302)
-					.put("headers", Data.map().put("Location", referer)
-						.put("Set-Cookie", 
-						"token=" + URLEncoder.encode(token, StandardCharsets.UTF_8) + 
-					 	// if no domain, then the current domain is used.
-						// ";domain=" + hostname +
-						";SameSite=Lax" +
-						";Secure" +
-						";max-age=" + Common.OP_ACCESS_TOKEN_TTL +
-						";expires=" + DateTimeFormatter.RFC_1123_DATE_TIME.format(ZonedDateTime.now(ZoneOffset.UTC).plusSeconds(Common.OP_ACCESS_TOKEN_TTL)) +
-						";path=" + path));
+				// deliver a one-time code to the registered redirect_uri; the app exchanges it for the token at
+				// /oidc/token, so the token never transits the url
+				return redirectAppCode(relayState, Data.map().put("token", token));
 			}
 			catch(Exception e)
 			{
@@ -511,13 +438,11 @@ public class Endpoints
 			if( code == null || code.isBlank() )
 				throw new HttpException(400, Data.map().put("error", "invalid_grant").put("error_description", "Missing code"));
 
-			Data data = Common.AppCode.get(code);
+			// single use: the code is read and consumed in one step, before the verifier is checked, so that a stolen
+			// code cannot be redeemed twice nor used to brute force the verifier across multiple attempts
+			Data data = Common.AppCode.remove(code);
 			if( data == null )
 				throw new HttpException(400, Data.map().put("error", "invalid_grant").put("error_description", "Invalid code"));
-
-			// single use: consume the code before validating the verifier so that a stolen
-			// code cannot be used to brute force the verifier across multiple attempts
-			Common.AppCode.remove(code);
 
 			if( System.currentTimeMillis() - data.asLong("_time") > Common.OP_AUTH_CODE_TTL * 1000L )
 				throw new HttpException(400, Data.map().put("error", "invalid_grant").put("error_description", "Expired code"));
@@ -621,6 +546,12 @@ public class Endpoints
 			.description("A human readable name for the application.")
 			.optional(true).defaultValue("")
 			.format(Parameter.Format.TEXT))
+		.add(new Parameter("scopes")
+			.summary("The token scopes")
+			.description("The scopes of the tokens the application receives, a list of names. When empty, the application receives the platform access token of a platform sign-in, or a token for the http api otherwise.")
+			.optional(true)
+			.format(Parameter.Format.JSON)
+			.rule(Parameter.Rule.JSON_LIST))
 		.create()
 		.<Endpoint.Rest.Type>cast()
 		.process((params) ->
@@ -634,10 +565,19 @@ public class Endpoints
 			String clientId = params.asString("client_id");
 			if( clientId == null || clientId.isBlank() ) clientId = Manager.of(Security.class).randomHash();
 
+			Data scopes = Data.list();
+			for( Data scope : params.get("scopes") )
+			{
+				if( !scope.isString() || !StringUtils.isAlphaNum(scope.asString()) )
+					throw new HttpException(422, "Invalid scope");
+				scopes.add(scope.asString());
+			}
+
 			Common.App.put(clientId, Data.map()
 				.put("client_id", clientId)
 				.put("redirect_uri", redirectUri)
 				.put("name", params.asString("name"))
+				.put("scopes", scopes)
 				.put("_time", System.currentTimeMillis()));
 
 			return Data.map().put("client_id", clientId).put("redirect_uri", redirectUri);

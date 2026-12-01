@@ -2,6 +2,30 @@ import { Page, Node, Ajax, Translator } from 'core';
 import { css, urlValue, safeHtml } from 'core';
 css('l');
 
+// the login page is registered as a public client of the RP; redirect_uri is looked up server-side from this client_id
+const CLIENT_ID = "32c864c9f284b7db82b041bc6d99110b22a36e9f0a8235e172f083bfd1cca1ae";
+
+function base64url(buffer)
+{
+	const bytes = new Uint8Array(buffer);
+	let str = '';
+	for( let i = 0; i < bytes.length; i++ ) str += String.fromCharCode(bytes[i]);
+	return btoa(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function randomToken()
+{
+	const bytes = new Uint8Array(32);
+	crypto.getRandomValues(bytes);
+	return base64url(bytes.buffer);
+}
+
+async function challengeOf(verifier)
+{
+	const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+	return base64url(digest);
+}
+
 class LoginPage extends Page
 {
 	/* ======================
@@ -27,9 +51,13 @@ class LoginPage extends Page
 	 *
 	 * 3) activate provider
 	 *     3.1) if the provider uri is null, display the username/password prompt and submit to /oauth/login
-	 *     3.2) else redirect user to login url. Upon completion it will end up back here, go to 0
+	 *     3.2) else start a PKCE sign-in at the provider login url, keeping the pending code. Upon completion the
+	 *          sign-in comes back here with a one-time code and the state, go to 5
 	 *
 	 * 4) redirect the consent screen
+	 *
+	 * 5) back from an external sign-in: restore the pending code, check the state, exchange the one-time code at
+	 *    /oidc/token for a sign-in token, go to 4
 	 *
 	 * ======================
 	 */ 
@@ -38,14 +66,9 @@ class LoginPage extends Page
 		this.code = urlValue('code');
 		this.dom.classList.add('login');
 
-		var oidcError = urlValue('oidc_error');
-		if( oidcError )
+		if( urlValue('state') )
 		{
-			var self = this;
-			this.dom.appendChild(Node.div({id: 'login_panel'}, [
-				Node.p({className: 'error'}, Translator.get('error.class.' + oidcError)),
-				Node.p({className: 'back', click: function() { location.href = 'login?code=' + encodeURIComponent(self.code); }}, Translator.get('login.retry'))
-			]));
+			this.rule_5();
 			return Promise.resolve();
 		}
 
@@ -226,9 +249,27 @@ class LoginPage extends Page
 	rule_3(uri, id)
 	{
 		if( uri && uri != "null" )
-			location.href = uri;
+			this.startLogin(uri);
 		else
 			this.rule_3_display(id);
+	}
+
+	async startLogin(loginRedirect)
+	{
+		// the pending code waits in this tab while the user signs in at the provider
+		var verifier = randomToken();
+		var state = randomToken();
+		sessionStorage.setItem('oauth_pkce_verifier', verifier);
+		sessionStorage.setItem('oauth_pkce_state', state);
+		sessionStorage.setItem('oauth_pkce_code', this.code);
+
+		var challenge = await challengeOf(verifier);
+		var sep = loginRedirect.indexOf('?') < 0 ? '?' : '&';
+		location.href = loginRedirect + sep
+			+ 'client_id=' + encodeURIComponent(CLIENT_ID)
+			+ '&code_challenge=' + encodeURIComponent(challenge)
+			+ '&code_challenge_method=S256'
+			+ '&state=' + encodeURIComponent(state);
 	}
 	
 	rule_3_display(id)
@@ -277,6 +318,56 @@ class LoginPage extends Page
 			Node.input({type: 'hidden', value: credentials, name: 'credentials'})
 		]));
 		div.lastChild.submit();
+	}
+
+	rule_5()
+	{
+		var self = this;
+		var once = this.code;
+		var returned = urlValue('state');
+		var error = urlValue('error');
+		var verifier = sessionStorage.getItem('oauth_pkce_verifier');
+		var expected = sessionStorage.getItem('oauth_pkce_state');
+		this.code = sessionStorage.getItem('oauth_pkce_code');
+		sessionStorage.removeItem('oauth_pkce_verifier');
+		sessionStorage.removeItem('oauth_pkce_state');
+		sessionStorage.removeItem('oauth_pkce_code');
+
+		if( !this.code )
+		{
+			var searchParams = new URLSearchParams();
+			searchParams.set("error", 'invalid_state');
+			searchParams.set("error_description", 'The sign-in was not started from this page.');
+			location.href = 'error?' + searchParams.toString() + '#e';
+			return;
+		}
+
+		// the one-time code and the state leave the address bar: the page stands for the pending code again
+		try { history.replaceState(null, document.title, location.pathname + '?code=' + encodeURIComponent(this.code)); } catch(e) { /* ignore */ }
+
+		if( !error && (!verifier || !once || returned !== expected) ) error = 'invalid_state';
+		if( error )
+		{
+			this.dom.appendChild(Node.div({id: 'login_panel'}, [
+				Node.p({className: 'error'}, Translator.get('error.class.' + error)),
+				Node.p({className: 'back', click: function() { location.href = 'login?code=' + encodeURIComponent(self.code); }}, Translator.get('login.retry'))
+			]));
+			return;
+		}
+
+		this.dom.appendChild(Node.div({className: 'wait', id: 'login_panel'}));
+		Ajax.post("/oidc/token", {data: {client_id: CLIENT_ID, code: once, code_verifier: verifier}}).then((result) =>
+		{
+			self.rule_4(result.response.access_token);
+		}, (error) =>
+		{
+			var div = document.getElementById('login_panel');
+			div.classList.remove('wait');
+			div.append(
+				Node.p({className: 'error'}, Translator.get('error.class.' + ((error.response && error.response.error) || 'server_error'))),
+				Node.p({className: 'back', click: function() { location.href = 'login?code=' + encodeURIComponent(self.code); }}, Translator.get('login.retry'))
+			);
+		});
 	}
 }
 
