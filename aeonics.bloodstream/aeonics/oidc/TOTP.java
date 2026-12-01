@@ -199,7 +199,8 @@ public class TOTP
 			.description("The proof of any second factor of the user, a map such as {\"code\": \"123456\"} for its current code, required as a proof of ownership when the user is enrolled with TOTP.")
 			.optional(true)
 			.format(Parameter.Format.JSON)
-			.rule(Parameter.Rule.JSON_MAP))
+			.rule(Parameter.Rule.JSON_MAP)
+			.max(4096))
 		.create()
 		.<Rest.Type>cast()
 		.process((params, user, request) ->

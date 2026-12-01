@@ -277,7 +277,8 @@ public class Security
 			.description("The second factor proof of the user, a map such as {\"code\": \"123456\"} for its current code, required when the user is enrolled with a second factor.")
 			.format(Parameter.Format.JSON)
 			.rule(Parameter.Rule.JSON_MAP)
-			.optional(true))
+			.optional(true)
+			.max(4096))
 		.create()
 		.<Rest.Type>cast()
 		.process((data, user) ->
@@ -346,7 +347,8 @@ public class Security
 			.description("The proof of any second factor of the user, a map such as {\"code\": \"123456\"} for its current code, required as proof of ownership when the user is enrolled with the named one.")
 			.optional(true)
 			.format(Parameter.Format.JSON)
-			.rule(Parameter.Rule.JSON_MAP))
+			.rule(Parameter.Rule.JSON_MAP)
+			.max(4096))
 		.create()
 		.<Rest.Type>cast()
 		.process((data, user) ->
@@ -437,7 +439,8 @@ public class Security
 			.description("The second factor proof of the user, a map such as {\"code\": \"123456\"} for its current code, required when the user is enrolled with a second factor.")
 			.format(Parameter.Format.JSON)
 			.rule(Parameter.Rule.JSON_MAP)
-			.optional(true))
+			.optional(true)
+			.max(4096))
 		.create()
 		.<Rest.Type>cast()
 		.process((data, user, request) ->
@@ -505,7 +508,8 @@ public class Security
 			.description("The second factor proof of the user, a map such as {\"code\": \"123456\"} for its current code, required when the user is enrolled with a second factor.")
 			.format(Parameter.Format.JSON)
 			.rule(Parameter.Rule.JSON_MAP)
-			.optional(true))
+			.optional(true)
+			.max(4096))
 		.create()
 		.<Rest.Type>cast()
 		.process((data, user, request) ->
