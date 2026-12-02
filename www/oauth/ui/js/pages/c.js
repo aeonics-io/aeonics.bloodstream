@@ -1,5 +1,5 @@
 import { Page, Node, Ajax, Translator } from 'core';
-import { css, urlValue, safeHtml } from 'core';
+import { css, urlValue } from 'core';
 css('c');
 
 class ConsentPage extends Page
@@ -92,7 +92,7 @@ class ConsentPage extends Page
 		
 		div.append(
 			Node.p(Translator.get("consent.title")),
-			Node.p({className: 'explain'}, Translator.get("consent.provider", safeHtml(name))),
+			Node.p({className: 'explain'}, Translator.get("consent.provider", name)),
 			Node.button({className: 'raised agree', click: function(e)
 			{
 				e.preventDefault();
