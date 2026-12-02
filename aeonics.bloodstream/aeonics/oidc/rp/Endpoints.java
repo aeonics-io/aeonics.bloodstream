@@ -10,6 +10,7 @@ import java.util.Base64;
 import aeonics.entity.Message;
 import aeonics.entity.Registry;
 import aeonics.entity.security.Provider;
+import aeonics.entity.security.Token;
 import aeonics.entity.security.User;
 import aeonics.http.Endpoint;
 import aeonics.http.HttpException;
@@ -486,10 +487,15 @@ public class Endpoints
 				return Data.map().put("linked", true);
 			}
 
+			// the lifetime left is the one of the token itself, whichever way it was issued
+			Token issued = Manager.of(Security.class).authenticate(data.asString("token"), false);
+			if( issued == null || !issued.isValid() )
+				throw new HttpException(400, Data.map().put("error", "invalid_grant").put("error_description", "Invalid or expired sign-in"));
+
 			return Data.map()
-				.put("access_token", data.asString("token"))
+				.put("access_token", issued.value())
 				.put("token_type", "bearer")
-				.put("expires_in", Common.OP_ACCESS_TOKEN_TTL);
+				.put("expires_in", Math.max(0L, (issued.notAfter() - System.currentTimeMillis()) / 1000L));
 		}
 	}
 
