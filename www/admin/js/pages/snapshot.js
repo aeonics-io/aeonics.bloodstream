@@ -237,7 +237,7 @@ class SnapshotPage extends Page
 			if( index > 0 ) return;
 
 			self.dom.classList.add('wait');
-			Ajax.get('/api/admin/snapshot/restore/' + name).then(() =>
+			Ajax.post('/api/admin/snapshot/restore/' + name).then(() =>
 			{
 				// the restore runs after the answer and restarts the servers: the page refreshes after a few seconds
 				Notify.success(Translator.get('snapshot.restore.success'));
@@ -256,7 +256,7 @@ class SnapshotPage extends Page
 		Modal.prompt(Translator.get('snapshot.name.prompt')).then((form) =>
 		{
 			self.dom.classList.add('wait');
-			Ajax.get('/api/admin/snapshot/create', {data: {name: form.value.value}}).then((result) =>
+			Ajax.post('/api/admin/snapshot/create', {data: {name: form.value.value}}).then((result) =>
 			{
 				Notify.success(Translator.get('snapshot.create.success'));
 				self.refresh();

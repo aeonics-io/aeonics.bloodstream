@@ -44,7 +44,7 @@ public class Snapshots
 				.put("success", true);
 		})
 		.url("/api/admin/snapshot/create")
-		.method("GET")
+		.method("POST")
 		;
 	
 	private static final Endpoint.Rest.Type latest = new Endpoint.Rest() { }
@@ -103,7 +103,7 @@ public class Snapshots
 			return Data.map().put("success", true);
 		})
 		.url("/api/admin/snapshot/restore/{name}")
-		.method("GET")
+		.method("POST")
 		;
 	
 	private static final Endpoint.Rest.Type remove = new Endpoint.Rest() { }
