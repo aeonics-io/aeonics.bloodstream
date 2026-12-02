@@ -698,6 +698,12 @@ public class Endpoints
 	{
 		public Data process(Data params, User.Type user, Message request)
 		{
+			// the sign-in token is read and removed from the code in one step
+			synchronized( Common.lock(params.asString("code")) ) { return step(params, user, request); }
+		}
+		
+		private Data step(Data params, User.Type user, Message request)
+		{
 			if( !request.metadata().asBool("tls") )
 				throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "This endpoint must be called using a secure TLS connection."));
 			
@@ -728,12 +734,17 @@ public class Endpoints
 				.put("epoch", data.get("_time"))
 				.put("ttl", Common.OP_AUTH_CODE_TTL*1000);
 			
-			if( params.asBool("verbose") )
+			// the details of the user are told to the consent page that follows the sign-in, until the consent: the code
+			// is then in the hands of the client. The sign-in token is told once, for the login page to offer the account
+			if( params.asBool("verbose") && Common.Code.signedIn(data) && !data.asBool("consented") )
 			{
+				info.put("user_id", user.id()).put("user_name", user.displayName()).put("user_login", user.name());
 				if( data.containsKey("signin_token") )
+				{
 					info.put("signin_token", data.get("signin_token"));
-				if( data.containsKey("user") )
-					info.put("user_id", user.id()).put("user_name", user.displayName()).put("user_login", user.name());
+					data.remove("signin_token");
+					Common.Code.put(code, data);
+				}
 			}
 			
 			return info;
@@ -754,7 +765,7 @@ public class Endpoints
 			.format(Parameter.Format.TEXT))
 		.add(new Parameter("verbose")
 			.summary("Request more output")
-			.description("When set to true, this method will return additional information about the user if available.")
+			.description("When set to true, this method also returns the user that signed in, until the consent, and once its sign-in token.")
 			.optional(true)
 			.rule(Parameter.Rule.BOOLEAN)
 			.format(Parameter.Format.BOOLEAN))

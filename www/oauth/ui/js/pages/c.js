@@ -51,7 +51,7 @@ class ConsentPage extends Page
 		
 		Ajax.get("/oauth/codeinfo", {data: {code: this.code, verbose: "true"}}).then((response) =>
 		{
-			if( !response.response.signin_token )
+			if( !response.response.user_id )
 			{
 				var searchParams = new URLSearchParams();
 				searchParams.set("error", 'access_denied');
@@ -60,9 +60,10 @@ class ConsentPage extends Page
 				return;
 			}
 			
+			// the sign-in token is told once per code: a reload of this page has it already
 			var storage = sessionStorage.getItem('remember') === 'true' ? localStorage : sessionStorage;
 			var tokens = JSON.parse(storage.getItem('tokens') || "[]");
-			if( !tokens.includes(response.response.signin_token) )
+			if( response.response.signin_token && !tokens.includes(response.response.signin_token) )
 			{
 				tokens.push(response.response.signin_token);
 				storage.setItem('tokens', JSON.stringify(tokens));
