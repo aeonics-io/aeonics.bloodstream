@@ -46,15 +46,22 @@ public class OidcProvider extends Provider
 		private void fetchWellKnownIfNeeded()
 		{
 			if( urls != null && urls.isMap() ) return;
+			String url = valueOf("wellknown").asString();
+			Data fetched;
 			synchronized(this)
 			{
-				String url = valueOf("wellknown").asString();
-				urls = Http.get(url, null, null, "GET", 0, url.startsWith(Common.OP_ISSUER_URL) ? Http.trustAll() : null);
+				fetched = Http.get(url, null, null, "GET", 0, url.startsWith(Common.OP_ISSUER_URL) ? Http.trustAll() : null);
 			}
 			
-			if( !urls.isMap() ) throw new RuntimeException("Invalid /.well-known/openid-configuration file");
+			if( fetched == null || !fetched.isMap() ) throw new RuntimeException("Invalid /.well-known/openid-configuration file");
+			
+			// the issuer is the discovery url without its well-known suffix, exactly (OpenID Connect Discovery section 4.3)
+			String suffix = "/.well-known/openid-configuration";
+			String expected = url.endsWith(suffix) ? url.substring(0, url.length() - suffix.length()) : null;
+			if( expected == null || !expected.equals(fetched.asString("issuer")) )
+				throw new RuntimeException("The issuer " + fetched.asString("issuer") + " does not match the discovery url " + url);
 			boolean check = false;
-			for( Data rts : urls.get("response_types_supported") )
+			for( Data rts : fetched.get("response_types_supported") )
 			{
 				if( rts.asString().equals("code") )
 				{
@@ -65,7 +72,7 @@ public class OidcProvider extends Provider
 			if( !check ) throw new RuntimeException("Incompatible response_types_supported");
 			
 			check = false;
-			for( Data rts : urls.get("id_token_signing_alg_values_supported") )
+			for( Data rts : fetched.get("id_token_signing_alg_values_supported") )
 			{
 				if( rts.asString().equals("RS256") )
 				{
@@ -76,7 +83,7 @@ public class OidcProvider extends Provider
 			if( !check ) throw new RuntimeException("Incompatible id_token_signing_alg_values_supported");
 			
 			check = false;
-			for( Data rts : urls.get("token_endpoint_auth_methods_supported") )
+			for( Data rts : fetched.get("token_endpoint_auth_methods_supported") )
 			{
 				if( rts.asString().equals("client_secret_post") )
 				{
@@ -87,7 +94,7 @@ public class OidcProvider extends Provider
 			if( !check ) throw new RuntimeException("Incompatible token_endpoint_auth_methods_supported");
 			
 			check = false;
-			for( Data rts : urls.get("grant_types_supported") )
+			for( Data rts : fetched.get("grant_types_supported") )
 			{
 				if( rts.asString().equals("authorization_code") )
 				{
@@ -98,7 +105,7 @@ public class OidcProvider extends Provider
 			if( !check ) throw new RuntimeException("Incompatible grant_types_supported");
 			
 			check = false;
-			for( Data rts : urls.get("scopes_supported") )
+			for( Data rts : fetched.get("scopes_supported") )
 			{
 				if( rts.asString().equals("openid") )
 				{
@@ -107,6 +114,9 @@ public class OidcProvider extends Provider
 				}
 			}
 			if( !check ) throw new RuntimeException("Incompatible scopes_supported");
+			
+			// only a document that passed every check is kept
+			urls = fetched;
 		}
 		
 		private void fetchJwks(boolean force)

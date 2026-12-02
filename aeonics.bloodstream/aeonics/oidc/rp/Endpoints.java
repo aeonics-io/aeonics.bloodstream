@@ -375,7 +375,12 @@ public class Endpoints
 					token = Manager.of(Security.class).generateToken(user, Common.OP_ACCESS_TOKEN_TTL * 1000L, false, names).value();
 				}
 				else if( jwt.asString("iss").equals(Common.OP_ISSUER_URL) )
+				{
+					// the access token of a platform sign-in is handed out only when it is a valid token of the user signed in
 					token = response.asString("access_token");
+					Token issued = token.isBlank() ? null : Manager.of(Security.class).authenticate(token, false);
+					if( issued == null || issued.user() == null || !issued.user().id().equals(user.id()) ) return redirectClientError(relayState, "invalid_token");
+				}
 				else
 					token = Manager.of(Security.class).generateToken(user, op.accessTokenTtl() * 1000L, true, "topic", "http").value();
 
