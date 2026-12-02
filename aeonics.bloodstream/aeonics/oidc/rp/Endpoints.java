@@ -495,7 +495,8 @@ public class Endpoints
 			return Data.map()
 				.put("access_token", issued.value())
 				.put("token_type", "bearer")
-				.put("expires_in", Math.max(0L, (issued.notAfter() - System.currentTimeMillis()) / 1000L));
+				// a token that never expires is told to live ten years
+				.put("expires_in", Math.max(0L, Math.min(10L * 365 * 24 * 3600, (issued.notAfter() - System.currentTimeMillis()) / 1000L)));
 		}
 	}
 
