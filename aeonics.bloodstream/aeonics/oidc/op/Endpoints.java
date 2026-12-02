@@ -402,7 +402,7 @@ public class Endpoints
 					data.put("signin_token", Manager.of(Security.class).generateToken(user, Common.OP_ACCESS_TOKEN_TTL * 1000L, false, "signin").value());
 				Common.Code.put(code, data);
 				
-				if( c.trusted() || Common.Consent.get(user.id() + "_" + data.asString("client")) != null )
+				if( c.trusted() || Common.Consent.covers(user.id(), data.asString("client"), data.asString("scope")) )
 				{
 					try { return consent.process(params.put("granted", true), user, request); }
 					catch(HttpException e) { throw e; }
@@ -500,7 +500,7 @@ public class Endpoints
 					data.put("signin_token", Manager.of(Security.class).generateToken(user, Common.OP_ACCESS_TOKEN_TTL * 1000L, false, "signin").value());
 				Common.Code.put(code, data);
 				
-				if( c.trusted() || Common.Consent.get(user.id() + "_" + data.asString("client")) != null )
+				if( c.trusted() || Common.Consent.covers(user.id(), data.asString("client"), data.asString("scope")) )
 				{
 					try { return consent.process(params.put("granted", true), user, request); }
 					catch(HttpException e) { throw e; }
@@ -588,8 +588,8 @@ public class Endpoints
 			// =============== 
 			// USER CONSENT IS OK
 			
-			// save consent
-			Common.Consent.put(user.id() + "_" + data.asString("client"), Data.map().put("_time", System.currentTimeMillis()));
+			// save consent, for the scopes asked
+			Common.Consent.grant(user.id(), data.asString("client"), data.asString("scope"));
 			
 			// only a consented code is exchanged at the token endpoint, and the code of an implicit flow ends here
 			if( data.asString("response_type").contains("code") )
@@ -929,7 +929,7 @@ public class Endpoints
 				return redirectResponse(Common.OP_ISSUER_URL + "/oauth/ui/login?code=" + code);
 			else
 			{
-				if( c.trusted() || Common.Consent.get(user.id() + "_" + c.id()) != null )
+				if( c.trusted() || Common.Consent.covers(user.id(), c.id(), params.asString("scope")) )
 				{
 					try { return consent.process(params.put("granted", true), user, request); }
 					catch(HttpException e) { throw e; }

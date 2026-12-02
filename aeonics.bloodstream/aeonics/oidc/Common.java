@@ -6,6 +6,9 @@ import java.security.MessageDigest;
 import java.security.PrivateKey;
 import java.security.interfaces.RSAPublicKey;
 import java.util.Base64;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -527,6 +530,54 @@ public class Common
 		static ConcurrentHashMap<String, Data> local = new ConcurrentHashMap<>();
 		
 		public static String path = "consent/";
+		
+		/**
+		 * Tells whether a user has granted a client every scope asked: a consent remembers the scopes it granted, and a
+		 * request for any other scope asks the user again
+		 * @param user the user id
+		 * @param client the client id
+		 * @param scope the scopes asked, space separated
+		 * @return whether every scope asked is granted
+		 */
+		public static boolean covers(String user, String client, String scope)
+		{
+			Data consent = get(user + "_" + client);
+			if( consent == null ) return false;
+			Set<String> granted = new HashSet<String>();
+			if( consent.isList("scopes") )
+				for( Data s : consent.get("scopes") ) granted.add(s.asString());
+			return granted.containsAll(tokens(scope));
+		}
+		
+		/**
+		 * Remembers the consent of a user to a client for the given scopes, added to those already granted
+		 * @param user the user id
+		 * @param client the client id
+		 * @param scope the scopes granted, space separated
+		 */
+		public static void grant(String user, String client, String scope)
+		{
+			String key = user + "_" + client;
+			synchronized( lock(key) )
+			{
+				Set<String> granted = new TreeSet<String>(tokens(scope));
+				Data consent = get(key);
+				if( consent != null && consent.isList("scopes") )
+					for( Data s : consent.get("scopes") ) granted.add(s.asString());
+				Data scopes = Data.list();
+				for( String s : granted ) scopes.add(s);
+				put(key, Data.map().put("_time", System.currentTimeMillis()).put("scopes", scopes));
+			}
+		}
+		
+		private static Set<String> tokens(String scope)
+		{
+			Set<String> tokens = new HashSet<String>();
+			if( scope == null ) return tokens;
+			for( String s : scope.split(" ") )
+				if( !s.isEmpty() ) tokens.add(s);
+			return tokens;
+		}
 		
 		public static void put(String code, Data state)
 		{
