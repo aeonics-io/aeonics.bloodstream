@@ -5,7 +5,11 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.PrivateKey;
 import java.security.interfaces.RSAPublicKey;
+import java.util.Arrays;
 import java.util.Base64;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -22,6 +26,7 @@ import aeonics.entity.security.Token;
 import aeonics.entity.security.User;
 import aeonics.oidc.op.OidcProvider;
 import aeonics.util.Json;
+import aeonics.util.StringUtils;
 
 public class Common
 {
@@ -46,6 +51,18 @@ public class Common
 
 		String computed = pkceChallenge(verifier);
 		return MessageDigest.isEqual(computed.getBytes(StandardCharsets.US_ASCII), challenge.getBytes(StandardCharsets.US_ASCII));
+	}
+	
+	/**
+	 * Splits a space separated scope into its scope tokens. Empty tokens (repeated, leading or trailing spaces)
+	 * are removed: an empty scope means nothing.
+	 * @param scope the scope, may be null
+	 * @return the scope tokens
+	 */
+	public static String[] scopes(String scope)
+	{
+		if( scope == null ) return new String[0];
+		return Arrays.stream(StringUtils.split(scope, " ")).filter((s) -> !s.isEmpty()).toArray(String[]::new);
 	}
 	
 	/**
@@ -527,6 +544,47 @@ public class Common
 		static ConcurrentHashMap<String, Data> local = new ConcurrentHashMap<>();
 		
 		public static String path = "consent/";
+		
+		/**
+		 * Tells whether a user has granted a client every scope asked: a consent remembers the scopes it granted, and a
+		 * request for any other scope asks the user again
+		 * @param user the user id
+		 * @param client the client id
+		 * @param scope the scopes asked, space separated
+		 * @return whether every scope asked is granted
+		 */
+		public static boolean covers(String user, String client, String scope)
+		{
+			Data consent = get(user + "_" + client);
+			if( consent == null ) return false;
+			Set<String> granted = new HashSet<String>();
+			if( consent.isList("scopes") )
+				for( Data s : consent.get("scopes") ) granted.add(s.asString());
+			return granted.containsAll(Arrays.asList(scopes(scope)));
+		}
+		
+		/**
+		 * Remembers the consent of a user to a client for the given scopes, added to those already granted
+		 * @param user the user id
+		 * @param client the client id
+		 * @param scope the scopes granted, space separated
+		 */
+		public static void grant(String user, String client, String scope)
+		{
+			String key = user + "_" + client;
+			// a monitor of its own: the consent step already holds the lock of its code, and a step holding a lock of
+			// the shared pool never takes another one
+			synchronized( Consent.class )
+			{
+				Set<String> granted = new TreeSet<String>(Arrays.asList(scopes(scope)));
+				Data consent = get(key);
+				if( consent != null && consent.isList("scopes") )
+					for( Data s : consent.get("scopes") ) granted.add(s.asString());
+				Data scopes = Data.list();
+				for( String s : granted ) scopes.add(s);
+				put(key, Data.map().put("_time", System.currentTimeMillis()).put("scopes", scopes));
+			}
+		}
 		
 		public static void put(String code, Data state)
 		{

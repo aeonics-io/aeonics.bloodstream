@@ -3,7 +3,6 @@ package aeonics.oidc.op;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.Signature;
-import java.util.Arrays;
 import java.util.Base64;
 import java.util.Objects;
 import java.util.StringJoiner;
@@ -28,25 +27,12 @@ import aeonics.oidc.rp.RelyingParty;
 import aeonics.template.Parameter;
 import aeonics.template.Template;
 import aeonics.util.Json;
-import aeonics.util.StringUtils;
 import aeonics.util.Tuples.Tuple;
 
 @SuppressWarnings("unused")
 public class Endpoints 
 {
 	private Endpoints() { /* no instances */ }
-
-	/**
-	 * Splits a space separated scope into its scope tokens. Empty tokens (repeated, leading or trailing spaces)
-	 * are removed: an empty scope means nothing.
-	 * @param scope the scope, may be null
-	 * @return the scope tokens
-	 */
-	private static String[] scopes(String scope)
-	{
-		if( scope == null ) return new String[0];
-		return Arrays.stream(StringUtils.split(scope, " ")).filter((s) -> !s.isEmpty()).toArray(String[]::new);
-	}
 
 	/**
 	 * Validates the input scope based on the existing roles available for that registered client
@@ -60,7 +46,7 @@ public class Endpoints
 		Objects.requireNonNull(user);
 		
 		StringJoiner sj = new StringJoiner(" ").add("topic").add("http");
-		String[] scopes = scopes(scope);
+		String[] scopes = Common.scopes(scope);
 		for( String s : scopes )
 		{
 			Role.Type r = Registry.of(Role.class).get(s);
@@ -93,7 +79,7 @@ public class Endpoints
 	 */
 	private static String accessToken(RelyingParty.Type client, User.Type user, String scope, long validity)
 	{
-		String token = Manager.of(Security.class).generateToken(user, validity, false, scopes(scope)).value();
+		String token = Manager.of(Security.class).generateToken(user, validity, false, Common.scopes(scope)).value();
 		Common.Issued.put(token, client.id());
 		return token;
 	}
@@ -402,7 +388,7 @@ public class Endpoints
 					data.put("signin_token", Manager.of(Security.class).generateToken(user, Common.OP_ACCESS_TOKEN_TTL * 1000L, false, "signin").value());
 				Common.Code.put(code, data);
 				
-				if( c.trusted() || Common.Consent.get(user.id() + "_" + data.asString("client")) != null )
+				if( c.trusted() || Common.Consent.covers(user.id(), data.asString("client"), data.asString("scope")) )
 				{
 					try { return consent.process(params.put("granted", true), user, request); }
 					catch(HttpException e) { throw e; }
@@ -500,7 +486,7 @@ public class Endpoints
 					data.put("signin_token", Manager.of(Security.class).generateToken(user, Common.OP_ACCESS_TOKEN_TTL * 1000L, false, "signin").value());
 				Common.Code.put(code, data);
 				
-				if( c.trusted() || Common.Consent.get(user.id() + "_" + data.asString("client")) != null )
+				if( c.trusted() || Common.Consent.covers(user.id(), data.asString("client"), data.asString("scope")) )
 				{
 					try { return consent.process(params.put("granted", true), user, request); }
 					catch(HttpException e) { throw e; }
@@ -588,8 +574,8 @@ public class Endpoints
 			// =============== 
 			// USER CONSENT IS OK
 			
-			// save consent
-			Common.Consent.put(user.id() + "_" + data.asString("client"), Data.map().put("_time", System.currentTimeMillis()));
+			// save consent, for the scopes asked
+			Common.Consent.grant(user.id(), data.asString("client"), data.asString("scope"));
 			
 			// only a consented code is exchanged at the token endpoint, and the code of an implicit flow ends here
 			if( data.asString("response_type").contains("code") )
@@ -929,7 +915,7 @@ public class Endpoints
 				return redirectResponse(Common.OP_ISSUER_URL + "/oauth/ui/login?code=" + code);
 			else
 			{
-				if( c.trusted() || Common.Consent.get(user.id() + "_" + c.id()) != null )
+				if( c.trusted() || Common.Consent.covers(user.id(), c.id(), params.asString("scope")) )
 				{
 					try { return consent.process(params.put("granted", true), user, request); }
 					catch(HttpException e) { throw e; }
