@@ -55,7 +55,7 @@ class ConsentPage extends Page
 			{
 				var searchParams = new URLSearchParams();
 				searchParams.set("error", 'access_denied');
-				searchParams.set("error_description", 'Invalid sign in token.');
+				searchParams.set("error_description", 'Invalid code.');
 				location.href = 'error?' + searchParams.toString() + '#e';
 				return;
 			}

@@ -765,7 +765,7 @@ public class Endpoints
 			.format(Parameter.Format.TEXT))
 		.add(new Parameter("verbose")
 			.summary("Request more output")
-			.description("When set to true, this method also returns the user that signed in, until the consent, and once its sign-in token.")
+			.description("When set to true, this method also returns the user that signed in, until the consent, and its sign-in token the first time.")
 			.optional(true)
 			.rule(Parameter.Rule.BOOLEAN)
 			.format(Parameter.Format.BOOLEAN))
