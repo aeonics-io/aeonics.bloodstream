@@ -1,5 +1,5 @@
 import { Page, Node, Ajax, Translator } from 'core';
-import { css, urlValue, safeHtml } from 'core';
+import { css, urlValue } from 'core';
 css('l');
 
 // the login page is registered as a public client of the RP; redirect_uri is looked up server-side from this client_id
@@ -172,9 +172,9 @@ class LoginPage extends Page
 		
 		div.append(
 			Node.p(Translator.get("login.choose.account")),
-			Node.p({className: 'onbehalf'}, Translator.get("login.provider", safeHtml(this.providerName))),
+			Node.p({className: 'onbehalf'}, Translator.get("login.provider", this.providerName)),
 			Node.ul([
-				ids.map((i) => Node.li({className: 'account', dataset: {token: i.token}, click: function() { self.rule_4(this.dataset.token); }}, Node.span(safeHtml(i.name)))),
+				ids.map((i) => Node.li({className: 'account', dataset: {token: i.token}, click: function() { self.rule_4(this.dataset.token); }}, Node.span(i.name))),
 				Node.li({className: 'other', click: function() { self.rule_2(); div.classList.add('wait'); }}, Translator.get("login.choose.other"))
 			])
 		);
@@ -231,7 +231,7 @@ class LoginPage extends Page
 			self.singleProvider = false;
 			div.append(
 				Node.p(Translator.get("login.choose.provider")),
-				Node.p({className: 'onbehalf'}, Translator.get("login.provider", safeHtml(this.providerName))),
+				Node.p({className: 'onbehalf'}, Translator.get("login.provider", this.providerName)),
 			);
 			
 			if( this.hasAccounts )
@@ -239,7 +239,7 @@ class LoginPage extends Page
 			
 			div.append(
 				Node.ul([
-					providers.map((p) => Node.li({className: 'provider' + (!!p.login_redirect ? '' : ' password'), dataset: {uri: p.login_redirect, id: p.id}, click: function() { self.rule_3(this.dataset.uri, this.dataset.id); }}, Node.span(safeHtml(p.name)))),
+					providers.map((p) => Node.li({className: 'provider' + (!!p.login_redirect ? '' : ' password'), dataset: {uri: p.login_redirect, id: p.id}, click: function() { self.rule_3(this.dataset.uri, this.dataset.id); }}, Node.span(p.name))),
 				])
 			);
 			div.classList.remove('wait');
@@ -282,7 +282,7 @@ class LoginPage extends Page
 		Node.append(div, 
 		[
 			Node.p(Translator.get("login.auth.password")),
-			Node.p({className: 'onbehalf'}, Translator.get("login.provider", safeHtml(this.providerName))),
+			Node.p({className: 'onbehalf'}, Translator.get("login.provider", this.providerName)),
 			!self.forced && !self.singleProvider ? Node.p({className: 'back', click: function() { self.rule_2(); }}, Translator.get('login.choose.provider')) : null,
 			Node.input({type: 'text', id: 'form_login', placeholder: Translator.get('login.username')}),
 			Node.input({type: 'password', id: 'form_password', placeholder: Translator.get('login.password'), keydown: function(e) { if(this.value.length > 0 && (e.key === 'Enter' || e.keyCode === 13)) this.nextSibling.click(); }}),

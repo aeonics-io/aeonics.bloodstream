@@ -1,5 +1,5 @@
 import { Page, Node, Ajax, Translator, Notify, Modal } from 'core';
-import { css, urlValue, safeHtml } from 'core';
+import { css, urlValue } from 'core';
 import { QRCode } from '../qrcode.js';
 css('m');
 

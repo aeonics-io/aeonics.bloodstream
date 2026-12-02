@@ -1,5 +1,5 @@
 import { App, Page, Node, Translator } from 'core';
-import { locale, css, config, safeHtml } from 'core';
+import { locale, css, config } from 'core';
 css('template');
 await locale('default');
 
