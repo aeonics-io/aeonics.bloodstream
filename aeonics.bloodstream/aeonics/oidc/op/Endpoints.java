@@ -110,12 +110,11 @@ public class Endpoints
 	 * Generates a JWT ID token
 	 * @param client the client
 	 * @param user the user
-	 * @param nonce the nonce
-	 * @param scope the scope
-	 * @param token the token
+	 * @param nonce the nonce of the authorization, if any
+	 * @param token the access token issued with it, for its at_hash
 	 * @return the jwt
 	 */
-	private static String generateIdToken(RelyingParty.Type client, User.Type user, String nonce, String token, String code) throws Exception
+	private static String generateIdToken(RelyingParty.Type client, User.Type user, String nonce, String token) throws Exception
 	{
 		Signature signature = Signature.getInstance("SHA256withRSA");
 		signature.initSign(Common.OP_PRIVATE_KEY);
@@ -136,13 +135,6 @@ public class Endpoints
 			byte[] hash = md.digest(token.getBytes(StandardCharsets.US_ASCII));
 			id_token.put("at_hash", Base64.getUrlEncoder().withoutPadding().encodeToString(java.util.Arrays.copyOf(hash, hash.length / 2)));
 		}
-
-		if( code != null && !code.isBlank() )
-		{
-			MessageDigest md = MessageDigest.getInstance("SHA-256");
-			byte[] hash = md.digest(code.getBytes(StandardCharsets.US_ASCII));
-			id_token.put("c_hash", Base64.getUrlEncoder().withoutPadding().encodeToString(java.util.Arrays.copyOf(hash, hash.length / 2)));
-		}
 		
 		if( nonce != null && !nonce.isBlank() )
 			id_token.put("nonce", nonce);
@@ -159,26 +151,20 @@ public class Endpoints
 	}
 	
 	/**
-	 * Builds a redirect http error
-	 * @param location the target location
+	 * Builds the redirect of an authorization error to the redirect uri of the client, in its query
+	 * @param client the client
+	 * @param error the error code
+	 * @param description the error description
+	 * @param state the state of the authorization, if any
 	 * @return the redirect data
 	 */
-	private static Data redirectError(RelyingParty.Type client, String error, String description, String state, boolean sensitive)
+	private static Data redirectError(RelyingParty.Type client, String error, String description, String state)
 	{
 		String uri = client.redirectUri();
 		
-		if( sensitive )
-		{
-			if( uri.indexOf('#') < 0 ) uri += "#";
-			else if( !uri.endsWith("#") && !uri.endsWith("&") ) uri += "&";
-		}
-		else if( uri.indexOf('?') > 0 )
+		if( uri.indexOf('?') > 0 )
 		{
 			if( !uri.endsWith("?") && !uri.endsWith("&") ) uri += "&";
-		}
-		else if( uri.indexOf('#') > 0 )
-		{
-			if( !uri.endsWith("#") && !uri.endsWith("&") ) uri += "&";
 		}
 		else uri += "?";
 
@@ -237,11 +223,11 @@ public class Endpoints
 				// JSON array containing a list of the OAuth 2.0 scope values that this server supports
 				.put("scopes_supported", Data.list().add("openid")) 
 				// JSON array containing a list of the OAuth 2.0 response_type values that this OP supports
-				.put("response_types_supported", Data.list().add("code").add("token").add("id_token").add("id_token token").add("code id_token").add("code token").add("code id_token token"))
+				.put("response_types_supported", Data.list().add("code"))
 				// JSON array containing a list of the OAuth 2.0 response_mode values that this OP supports
-				.put("response_modes_supported", Data.list().add("query").add("fragment"))
+				.put("response_modes_supported", Data.list().add("query"))
 				// JSON array containing a list of the OAuth 2.0 Grant Type values that this OP supports
-				.put("grant_types_supported", Data.list().add("authorization_code").add("implicit").add("refresh_token").add("password").add("client_credentials"))
+				.put("grant_types_supported", Data.list().add("authorization_code").add("refresh_token").add("password").add("client_credentials"))
 				// JSON array containing a list of the Authentication Context Class References that this OP supports
 				.put("acr_values_supported", Data.list().add("0"))
 				// JSON array containing a list of the Subject Identifier types that this OP supports
@@ -339,7 +325,7 @@ public class Endpoints
 				if( t == null || t.user() == User.ANONYMOUS || !t.inScope("signin") )
 				{
 					Common.Code.remove(code);
-					return redirectError(c, "access_denied", "Invalid signin token", data.asString("state"), data.asString("flow").equals("implicit"));
+					return redirectError(c, "access_denied", "Invalid signin token", data.asString("state"));
 				}
 				data.put("signin_token", t.value());
 				user = t.user();
@@ -352,7 +338,7 @@ public class Endpoints
 			if( user == null || user == User.ANONYMOUS )
 			{
 				Common.Code.remove(code);
-				return redirectError(c, "access_denied", "Invalid credentials", data.asString("state"), data.asString("flow").equals("implicit"));
+				return redirectError(c, "access_denied", "Invalid credentials", data.asString("state"));
 			}
 
 			// check if user is allowed by the client groups
@@ -369,7 +355,7 @@ public class Endpoints
 			if( !member )
 			{
 				Common.Code.remove(code);
-				return redirectError(c, "access_denied", "Missing group membership", data.asString("state"), data.asString("flow").equals("implicit"));
+				return redirectError(c, "access_denied", "Missing group membership", data.asString("state"));
 			}
 			
 			if( Multifactor.required(user) )
@@ -469,14 +455,14 @@ public class Endpoints
 			if( user == null )
 			{
 				Common.Code.remove(code);
-				return redirectError(c, "access_denied", "Tampered", data.asString("state"), data.asString("flow").equals("implicit"));
+				return redirectError(c, "access_denied", "Tampered", data.asString("state"));
 			}
 
 			// the lock, the failure and the success of the whole sign-in are applied by the confirmation
 			if( !Manager.of(Security.class).confirm(user, params.get("mfa")) )
 			{
 				Common.Code.remove(code);
-				return redirectError(c, "access_denied", "Unauthorized", data.asString("state"), data.asString("flow").equals("implicit"));
+				return redirectError(c, "access_denied", "Unauthorized", data.asString("state"));
 			}
 			else
 			{
@@ -555,20 +541,20 @@ public class Endpoints
 			if( !params.asBool("granted") ) // rejected consent
 			{
 				Common.Code.remove(code);
-				return redirectError(c, "access_denied", "No consent", data.asString("state"), data.asString("flow").equals("implicit"));
+				return redirectError(c, "access_denied", "No consent", data.asString("state"));
 			}
 			
 			user = Registry.of(User.class).get(data.asString("user"));
 			if( user == null )
 			{
 				Common.Code.remove(code);
-				return redirectError(c, "access_denied", "Tampered", data.asString("state"), data.asString("flow").equals("implicit"));
+				return redirectError(c, "access_denied", "Tampered", data.asString("state"));
 			}
 			
 			if( user == User.ANONYMOUS )
 			{
 				Common.Code.remove(code);
-				return redirectError(c, "access_denied", "Unauthorized", data.asString("state"), data.asString("flow").equals("implicit"));
+				return redirectError(c, "access_denied", "Unauthorized", data.asString("state"));
 			}
 			
 			// =============== 
@@ -577,74 +563,23 @@ public class Endpoints
 			// save consent, for the scopes asked
 			Common.Consent.grant(user.id(), data.asString("client"), data.asString("scope"));
 			
-			// only a consented code is exchanged at the token endpoint, and the code of an implicit flow ends here
-			if( data.asString("response_type").contains("code") )
-			{
-				data.put("consented", true);
-				Common.Code.put(code, data);
-			}
-			else
-				Common.Code.remove(code);
+			// only a consented code is exchanged at the token endpoint
+			data.put("consented", true);
+			Common.Code.put(code, data);
 			
 			String uri = c.redirectUri();
 			
-			if( data.asString("flow").equals("implicit") )
-			{
-				if( uri.indexOf('#') < 0 ) uri += "#";
-				else if( !uri.endsWith("#") && !uri.endsWith("&") ) uri += "&";
-			}
-			else if( uri.indexOf('?') > 0 )
+			if( uri.indexOf('?') > 0 )
 			{
 				if( !uri.endsWith("?") && !uri.endsWith("&") ) uri += "&";
-			}
-			else if( uri.indexOf('#') > 0 )
-			{
-				if( !uri.endsWith("#") && !uri.endsWith("&") ) uri += "&";
 			}
 			else uri += "?";
 			
 			if( !data.isEmpty("state") )
 				uri += "state=" + java.net.URLEncoder.encode(data.asString("state"), StandardCharsets.ISO_8859_1) + "&";
 			
-			/*
-			 +-----------------------+-------------------------+
-			 | "response_type" value | Flow                    |
-             +-----------------------+-------------------------+
-             | code                  | Authorization Code Flow |
-             | token                 | Implicit Flow           |
-             | id_token              | Implicit Flow           |
-             | id_token token        | Implicit Flow           |
-             | code id_token         | Hybrid Flow             |
-             | code token            | Hybrid Flow             |
-             | code id_token token   | Hybrid Flow             |
-             +-----------------------+-------------------------+
-			 */
-			
-			if( data.asString("response_type").contains("code") )
-			{
-				uri += (uri.endsWith("&") ? "" : "&" )
-					+ "code=" + code;
-			}
-			
-			String scope = validateScope(c, data.asString("scope"), user);
-			String token = null;
-			
-			if( data.asString("response_type").equals("token") || data.asString("response_type").endsWith(" token") )
-			{
-				long validity = validity(System.currentTimeMillis());
-				long expire_in = validity / 1000L;
-				token = accessToken(c, user, scope, validity);
-				uri += (uri.endsWith("&") ? "" : "&" )
-					+ "access_token=" + token
-					+ "&token_type=bearer"
-					+ "&expires_in=" + expire_in;
-			}
-			
-			if( data.asString("response_type").contains("id_token") )
-			{
-				uri += (uri.endsWith("&") ? "" : "&" )
-					+ "id_token=" + generateIdToken(c, user, data.asString("nonce"), token, data.asString("response_type").contains("code") ? code : null);
-			}
+			uri += (uri.endsWith("&") || uri.endsWith("?") ? "" : "&" )
+				+ "code=" + code;
 			
 			return redirectResponse(uri);
 		}
@@ -858,42 +793,24 @@ public class Endpoints
 			if( c == null )
 				throw new HttpException(422, Data.map().put("error", "invalid_request").put("error_description", "Invalid relying party client_id"));
 			
-			boolean is_openid = params.asString("scope").contains("openid");
 			String response_type = params.asString("response_type");
 			
-			String flow = "normal";
-			if( response_type.equals("token") || response_type.equals("id_token") || response_type.equals("id_token token") ) flow = "implicit";
-			else flow = "hybrid";
-			
-			switch(response_type)
-			{
-				case "id_token":            // implicit
-				case "id_token token":      // impliciy
-				case "code id_token":       // hybrid
-				case "code token":          // hybrid
-				case "code id_token token": // hybrid
-					if( !is_openid ) return redirectError(c, "invalid_scope", "Missing openid scope", params.asString("state"), flow.equals("implicit"));
-				case "code":                // normal
-				case "token":               // implicit
-					break;
-				default:
-					return redirectError(c, "unsupported_response_type", "Invalid response_type", params.asString("state"), flow.equals("implicit"));
-			}
-			
+			// no token is sent through the browser: only the authorization code flow is offered, the implicit and
+			// hybrid flows are not, as the OAuth 2.0 Security Best Current Practice (RFC 9700) recommends. A client
+			// gets its tokens, the id_token included, from the code at the token endpoint
+			if( !response_type.equals("code") )
+				return redirectError(c, "unsupported_response_type", "Invalid response_type", params.asString("state"));
 			
 			String redirectUri = params.asString("redirect_uri");
 			if( !redirectUri.isBlank() && !redirectUri.equals(c.redirectUri()) )
-				return redirectError(c, "invalid_request", "Invalid redirect_uri", params.asString("state"), flow.equals("implicit"));
+				return redirectError(c, "invalid_request", "Invalid redirect_uri", params.asString("state"));
 			else
 				redirectUri = c.redirectUri();
-			
-			if( response_type.contains("id_token") && params.isEmpty("nonce") )
-				return redirectError(c, "invalid_request", "Missing nonce", params.asString("state"), flow.equals("implicit"));
 			
 			// a missing method is plain, any other than S256 or plain is refused here (RFC 7636 sec. 4.4.1)
 			String method = params.asString("code_challenge_method");
 			if( !method.isEmpty() && !method.equals("plain") && !method.equals("S256") )
-				return redirectError(c, "invalid_request", "Unsupported code_challenge_method", params.asString("state"), flow.equals("implicit"));
+				return redirectError(c, "invalid_request", "Unsupported code_challenge_method", params.asString("state"));
 			
 			String code = Manager.of(Security.class).randomHash();
 			
@@ -908,7 +825,6 @@ public class Endpoints
 				.put("code_challenge", params.get("code_challenge"))
 				.put("code_challenge_method", params.get("code_challenge_method"))
 				.put("redirect_uri", redirectUri)
-				.put("flow", flow)
 				);
 			
 			if( user == User.ANONYMOUS )
@@ -932,12 +848,12 @@ public class Endpoints
 		.creator(authorize_::new)
 		.template()
 	    .summary("OAuth authorization endpoint.")
-	    .description("Handles OAuth 2.0 authorization requests based on the 'response_type', 'client_id', 'redirect_uri', 'scope', 'state', 'code_challenge', and 'code_challenge_method' parameters. The endpoint returns either a code or a token, depending on the 'response_type' parameter. Redirects with code or token depending on the 'response_type' (code 302).")
+	    .description("Handles OAuth 2.0 authorization requests based on the 'response_type', 'client_id', 'redirect_uri', 'scope', 'state', 'code_challenge', and 'code_challenge_method' parameters. The endpoint redirects with a code (code 302).")
 	    .add(new Parameter("response_type")
             .summary("The requested response type.")
-            .description("Possible values are 'code', 'token', 'id_token', 'id_token token', 'code id_token', 'code token' and 'code id_token token'.")
+            .description("The only possible value is 'code'.")
             .optional(false)
-            .values("code", "token", "id_token", "id_token token", "code id_token", "code token", "code id_token token")
+            .values("code")
             .format(Parameter.Format.SELECT))
 	    .add(new Parameter("client_id")
             .summary("The client id")
@@ -1029,7 +945,7 @@ public class Endpoints
 			Data data = Common.Code.remove(code);
 			if( data == null ) throw new HttpException(400, Data.map().put("error", "invalid_grant").put("error_description", "A2"));
 			
-			if( User.ANONYMOUS.id().equals(data.asString("user")) || !data.asBool("consented") || !data.asString("response_type").contains("code") )
+			if( User.ANONYMOUS.id().equals(data.asString("user")) || !data.asBool("consented") )
 				throw new HttpException(400, Data.map().put("error", "invalid_grant").put("error_description", "A3"));
 			
 			if( !params.isEmpty("client_id") && !params.asString("client_id").equals(data.asString("client")) )
@@ -1076,7 +992,7 @@ public class Endpoints
 				;
 			
 			if( data.asString("scope").contains("openid") )
-				response.put("id_token", generateIdToken(c, user, data.asString("nonce"), token, null));
+				response.put("id_token", generateIdToken(c, user, data.asString("nonce"), token));
 			
 			return response;
 		}
