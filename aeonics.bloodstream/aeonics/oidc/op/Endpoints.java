@@ -110,12 +110,11 @@ public class Endpoints
 	 * Generates a JWT ID token
 	 * @param client the client
 	 * @param user the user
-	 * @param nonce the nonce
-	 * @param scope the scope
-	 * @param token the token
+	 * @param nonce the nonce of the authorization, if any
+	 * @param token the access token issued with it, for its at_hash
 	 * @return the jwt
 	 */
-	private static String generateIdToken(RelyingParty.Type client, User.Type user, String nonce, String token, String code) throws Exception
+	private static String generateIdToken(RelyingParty.Type client, User.Type user, String nonce, String token) throws Exception
 	{
 		Signature signature = Signature.getInstance("SHA256withRSA");
 		signature.initSign(Common.OP_PRIVATE_KEY);
@@ -136,13 +135,6 @@ public class Endpoints
 			byte[] hash = md.digest(token.getBytes(StandardCharsets.US_ASCII));
 			id_token.put("at_hash", Base64.getUrlEncoder().withoutPadding().encodeToString(java.util.Arrays.copyOf(hash, hash.length / 2)));
 		}
-
-		if( code != null && !code.isBlank() )
-		{
-			MessageDigest md = MessageDigest.getInstance("SHA-256");
-			byte[] hash = md.digest(code.getBytes(StandardCharsets.US_ASCII));
-			id_token.put("c_hash", Base64.getUrlEncoder().withoutPadding().encodeToString(java.util.Arrays.copyOf(hash, hash.length / 2)));
-		}
 		
 		if( nonce != null && !nonce.isBlank() )
 			id_token.put("nonce", nonce);
@@ -159,8 +151,11 @@ public class Endpoints
 	}
 	
 	/**
-	 * Builds a redirect http error
-	 * @param location the target location
+	 * Builds the redirect of an authorization error to the redirect uri of the client, in its query
+	 * @param client the client
+	 * @param error the error code
+	 * @param description the error description
+	 * @param state the state of the authorization, if any
 	 * @return the redirect data
 	 */
 	private static Data redirectError(RelyingParty.Type client, String error, String description, String state)
@@ -170,10 +165,6 @@ public class Endpoints
 		if( uri.indexOf('?') > 0 )
 		{
 			if( !uri.endsWith("?") && !uri.endsWith("&") ) uri += "&";
-		}
-		else if( uri.indexOf('#') > 0 )
-		{
-			if( !uri.endsWith("#") && !uri.endsWith("&") ) uri += "&";
 		}
 		else uri += "?";
 
@@ -232,9 +223,9 @@ public class Endpoints
 				// JSON array containing a list of the OAuth 2.0 scope values that this server supports
 				.put("scopes_supported", Data.list().add("openid")) 
 				// JSON array containing a list of the OAuth 2.0 response_type values that this OP supports
-				.put("response_types_supported", Data.list().add("code").add("code id_token"))
+				.put("response_types_supported", Data.list().add("code"))
 				// JSON array containing a list of the OAuth 2.0 response_mode values that this OP supports
-				.put("response_modes_supported", Data.list().add("query").add("fragment"))
+				.put("response_modes_supported", Data.list().add("query"))
 				// JSON array containing a list of the OAuth 2.0 Grant Type values that this OP supports
 				.put("grant_types_supported", Data.list().add("authorization_code").add("refresh_token").add("password").add("client_credentials"))
 				// JSON array containing a list of the Authentication Context Class References that this OP supports
@@ -582,10 +573,6 @@ public class Endpoints
 			{
 				if( !uri.endsWith("?") && !uri.endsWith("&") ) uri += "&";
 			}
-			else if( uri.indexOf('#') > 0 )
-			{
-				if( !uri.endsWith("#") && !uri.endsWith("&") ) uri += "&";
-			}
 			else uri += "?";
 			
 			if( !data.isEmpty("state") )
@@ -593,11 +580,6 @@ public class Endpoints
 			
 			uri += (uri.endsWith("&") || uri.endsWith("?") ? "" : "&" )
 				+ "code=" + code;
-			
-			if( data.asString("response_type").contains("id_token") )
-			{
-				uri += "&id_token=" + generateIdToken(c, user, data.asString("nonce"), null, code);
-			}
 			
 			return redirectResponse(uri);
 		}
@@ -811,31 +793,19 @@ public class Endpoints
 			if( c == null )
 				throw new HttpException(422, Data.map().put("error", "invalid_request").put("error_description", "Invalid relying party client_id"));
 			
-			boolean is_openid = params.asString("scope").contains("openid");
 			String response_type = params.asString("response_type");
 			
-			// no access token is sent through the browser: the response types that would (the implicit flow and the
-			// hybrid ones with a token) are not offered, as the OAuth 2.0 Security Best Current Practice (RFC 9700)
-			// recommends. A client gets its tokens from the code, at the token endpoint
-			switch(response_type)
-			{
-				case "code id_token":
-					if( !is_openid ) return redirectError(c, "invalid_scope", "Missing openid scope", params.asString("state"));
-				case "code":
-					break;
-				default:
-					return redirectError(c, "unsupported_response_type", "Invalid response_type", params.asString("state"));
-			}
-			
+			// no token is sent through the browser: only the authorization code flow is offered, the implicit and
+			// hybrid flows are not, as the OAuth 2.0 Security Best Current Practice (RFC 9700) recommends. A client
+			// gets its tokens, the id_token included, from the code at the token endpoint
+			if( !response_type.equals("code") )
+				return redirectError(c, "unsupported_response_type", "Invalid response_type", params.asString("state"));
 			
 			String redirectUri = params.asString("redirect_uri");
 			if( !redirectUri.isBlank() && !redirectUri.equals(c.redirectUri()) )
 				return redirectError(c, "invalid_request", "Invalid redirect_uri", params.asString("state"));
 			else
 				redirectUri = c.redirectUri();
-			
-			if( response_type.contains("id_token") && params.isEmpty("nonce") )
-				return redirectError(c, "invalid_request", "Missing nonce", params.asString("state"));
 			
 			// a missing method is plain, any other than S256 or plain is refused here (RFC 7636 sec. 4.4.1)
 			String method = params.asString("code_challenge_method");
@@ -878,12 +848,12 @@ public class Endpoints
 		.creator(authorize_::new)
 		.template()
 	    .summary("OAuth authorization endpoint.")
-	    .description("Handles OAuth 2.0 authorization requests based on the 'response_type', 'client_id', 'redirect_uri', 'scope', 'state', 'code_challenge', and 'code_challenge_method' parameters. The endpoint redirects with a code, and an id_token for 'code id_token' (code 302).")
+	    .description("Handles OAuth 2.0 authorization requests based on the 'response_type', 'client_id', 'redirect_uri', 'scope', 'state', 'code_challenge', and 'code_challenge_method' parameters. The endpoint redirects with a code (code 302).")
 	    .add(new Parameter("response_type")
             .summary("The requested response type.")
-            .description("Possible values are 'code' and 'code id_token'.")
+            .description("The only possible value is 'code'.")
             .optional(false)
-            .values("code", "code id_token")
+            .values("code")
             .format(Parameter.Format.SELECT))
 	    .add(new Parameter("client_id")
             .summary("The client id")
@@ -1022,7 +992,7 @@ public class Endpoints
 				;
 			
 			if( data.asString("scope").contains("openid") )
-				response.put("id_token", generateIdToken(c, user, data.asString("nonce"), token, null));
+				response.put("id_token", generateIdToken(c, user, data.asString("nonce"), token));
 			
 			return response;
 		}
