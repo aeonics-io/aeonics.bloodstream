@@ -1,5 +1,6 @@
 package aeonics.oidc;
 
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.PrivateKey;
@@ -45,6 +46,33 @@ public class Common
 
 		String computed = pkceChallenge(verifier);
 		return MessageDigest.isEqual(computed.getBytes(StandardCharsets.US_ASCII), challenge.getBytes(StandardCharsets.US_ASCII));
+	}
+	
+	/**
+	 * Tells whether a url is served by the platform itself: the same scheme, host and port as the platform issuer, a
+	 * missing port being the default one of the scheme. Only such a url is called without checking the certificate of
+	 * the server, which may be self-signed; a url whose host merely starts the same way is checked as any other.
+	 * @param url the url
+	 * @return whether the url is served by the platform itself
+	 */
+	public static boolean isPlatformUrl(String url)
+	{
+		try
+		{
+			URI target = new URI(url);
+			URI platform = new URI(OP_ISSUER_URL);
+			if( target.getScheme() == null || target.getHost() == null || platform.getScheme() == null || platform.getHost() == null ) return false;
+			return target.getScheme().equalsIgnoreCase(platform.getScheme())
+				&& target.getHost().equalsIgnoreCase(platform.getHost())
+				&& port(target) == port(platform);
+		}
+		catch(Exception e) { return false; }
+	}
+	
+	private static int port(URI uri)
+	{
+		if( uri.getPort() >= 0 ) return uri.getPort();
+		return "https".equalsIgnoreCase(uri.getScheme()) ? 443 : "http".equalsIgnoreCase(uri.getScheme()) ? 80 : -1;
 	}
 	
 	/**

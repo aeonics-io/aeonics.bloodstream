@@ -50,7 +50,7 @@ public class OidcProvider extends Provider
 			Data fetched;
 			synchronized(this)
 			{
-				fetched = Http.get(url, null, null, "GET", 0, url.startsWith(Common.OP_ISSUER_URL) ? Http.trustAll() : null);
+				fetched = Http.get(url, null, null, "GET", 0, Common.isPlatformUrl(url) ? Http.trustAll() : null);
 			}
 			
 			if( fetched == null || !fetched.isMap() ) throw new RuntimeException("Invalid /.well-known/openid-configuration file");
@@ -126,7 +126,7 @@ public class OidcProvider extends Provider
 			synchronized(this)
 			{
 				String url = urls.asString("jwks_uri");
-				jwks = Http.get(url, null, null, "GET", 0, url.startsWith(Common.OP_ISSUER_URL) ? Http.trustAll() : null);
+				jwks = Http.get(url, null, null, "GET", 0, Common.isPlatformUrl(url) ? Http.trustAll() : null);
 				jwks = jwks.get("keys");
 			}
 			if( !jwks.isList() ) throw new RuntimeException("Invalid jwks file");
@@ -268,7 +268,7 @@ public class OidcProvider extends Provider
 			if( accessToken == null || accessToken.isBlank() ) return null;
 			String url = userInfoUrl();
 			return Http.get(url, null, Data.map().put("Authorization", "Bearer " + accessToken), "GET", 0,
-				url.startsWith(Common.OP_ISSUER_URL) ? Http.trustAll() : null);
+				Common.isPlatformUrl(url) ? Http.trustAll() : null);
 		}
 
 		/**

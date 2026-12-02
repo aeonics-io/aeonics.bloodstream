@@ -316,7 +316,7 @@ public class Endpoints
 						.put("client_id", op.clientId())
 						.put("client_secret", op.clientSecret())
 						.put("code_verifier", relayState.asString("op_verifier"))
-						, null, "POST", 0, tokenUrl.startsWith(Common.OP_ISSUER_URL) ? Http.trustAll() : null);
+						, null, "POST", 0, Common.isPlatformUrl(tokenUrl) ? Http.trustAll() : null);
 				}
 				catch(Http.Error e)
 				{
