@@ -3,7 +3,6 @@ package aeonics.oidc.op;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.Signature;
-import java.util.Arrays;
 import java.util.Base64;
 import java.util.Objects;
 import java.util.StringJoiner;
@@ -28,25 +27,12 @@ import aeonics.oidc.rp.RelyingParty;
 import aeonics.template.Parameter;
 import aeonics.template.Template;
 import aeonics.util.Json;
-import aeonics.util.StringUtils;
 import aeonics.util.Tuples.Tuple;
 
 @SuppressWarnings("unused")
 public class Endpoints 
 {
 	private Endpoints() { /* no instances */ }
-
-	/**
-	 * Splits a space separated scope into its scope tokens. Empty tokens (repeated, leading or trailing spaces)
-	 * are removed: an empty scope means nothing.
-	 * @param scope the scope, may be null
-	 * @return the scope tokens
-	 */
-	private static String[] scopes(String scope)
-	{
-		if( scope == null ) return new String[0];
-		return Arrays.stream(StringUtils.split(scope, " ")).filter((s) -> !s.isEmpty()).toArray(String[]::new);
-	}
 
 	/**
 	 * Validates the input scope based on the existing roles available for that registered client
@@ -60,7 +46,7 @@ public class Endpoints
 		Objects.requireNonNull(user);
 		
 		StringJoiner sj = new StringJoiner(" ").add("topic").add("http");
-		String[] scopes = scopes(scope);
+		String[] scopes = Common.scopes(scope);
 		for( String s : scopes )
 		{
 			Role.Type r = Registry.of(Role.class).get(s);
@@ -93,7 +79,7 @@ public class Endpoints
 	 */
 	private static String accessToken(RelyingParty.Type client, User.Type user, String scope, long validity)
 	{
-		String token = Manager.of(Security.class).generateToken(user, validity, false, scopes(scope)).value();
+		String token = Manager.of(Security.class).generateToken(user, validity, false, Common.scopes(scope)).value();
 		Common.Issued.put(token, client.id());
 		return token;
 	}

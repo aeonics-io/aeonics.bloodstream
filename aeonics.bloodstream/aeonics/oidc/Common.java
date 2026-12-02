@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.PrivateKey;
 import java.security.interfaces.RSAPublicKey;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashSet;
 import java.util.Set;
@@ -25,6 +26,7 @@ import aeonics.entity.security.Token;
 import aeonics.entity.security.User;
 import aeonics.oidc.op.OidcProvider;
 import aeonics.util.Json;
+import aeonics.util.StringUtils;
 
 public class Common
 {
@@ -49,6 +51,18 @@ public class Common
 
 		String computed = pkceChallenge(verifier);
 		return MessageDigest.isEqual(computed.getBytes(StandardCharsets.US_ASCII), challenge.getBytes(StandardCharsets.US_ASCII));
+	}
+	
+	/**
+	 * Splits a space separated scope into its scope tokens. Empty tokens (repeated, leading or trailing spaces)
+	 * are removed: an empty scope means nothing.
+	 * @param scope the scope, may be null
+	 * @return the scope tokens
+	 */
+	public static String[] scopes(String scope)
+	{
+		if( scope == null ) return new String[0];
+		return Arrays.stream(StringUtils.split(scope, " ")).filter((s) -> !s.isEmpty()).toArray(String[]::new);
 	}
 	
 	/**
@@ -546,7 +560,7 @@ public class Common
 			Set<String> granted = new HashSet<String>();
 			if( consent.isList("scopes") )
 				for( Data s : consent.get("scopes") ) granted.add(s.asString());
-			return granted.containsAll(tokens(scope));
+			return granted.containsAll(Arrays.asList(scopes(scope)));
 		}
 		
 		/**
@@ -558,9 +572,11 @@ public class Common
 		public static void grant(String user, String client, String scope)
 		{
 			String key = user + "_" + client;
-			synchronized( lock(key) )
+			// a monitor of its own: the consent step already holds the lock of its code, and a step holding a lock of
+			// the shared pool never takes another one
+			synchronized( Consent.class )
 			{
-				Set<String> granted = new TreeSet<String>(tokens(scope));
+				Set<String> granted = new TreeSet<String>(Arrays.asList(scopes(scope)));
 				Data consent = get(key);
 				if( consent != null && consent.isList("scopes") )
 					for( Data s : consent.get("scopes") ) granted.add(s.asString());
@@ -568,15 +584,6 @@ public class Common
 				for( String s : granted ) scopes.add(s);
 				put(key, Data.map().put("_time", System.currentTimeMillis()).put("scopes", scopes));
 			}
-		}
-		
-		private static Set<String> tokens(String scope)
-		{
-			Set<String> tokens = new HashSet<String>();
-			if( scope == null ) return tokens;
-			for( String s : scope.split(" ") )
-				if( !s.isEmpty() ) tokens.add(s);
-			return tokens;
 		}
 		
 		public static void put(String code, Data state)
