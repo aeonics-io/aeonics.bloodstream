@@ -379,7 +379,7 @@ public class Endpoints
 					// the access token of a platform sign-in is handed out only when it is a valid token of the user signed in
 					token = response.asString("access_token");
 					Token issued = token.isBlank() ? null : Manager.of(Security.class).authenticate(token, false);
-					if( issued == null || issued.user() == null || !issued.user().id().equals(user.id()) ) return redirectClientError(relayState, "invalid_token");
+					if( issued == null || !issued.isFor(user.id()) ) return redirectClientError(relayState, "invalid_token");
 				}
 				else
 					token = Manager.of(Security.class).generateToken(user, op.accessTokenTtl() * 1000L, true, "topic", "http").value();
