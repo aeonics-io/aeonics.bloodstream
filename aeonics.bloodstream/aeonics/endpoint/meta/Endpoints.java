@@ -510,9 +510,10 @@ public class Endpoints
 		.description("This endpoint returns thread usage data since last call. The time is measured in ns.")
 		.add(new Parameter("granularity")
 			.summary("Monitoring data granularity")
-			.description("Monitoring data is aggregated every 10 seconds on a hourly basis, every hour on a daily basis and every day on a yearly basis."
-					+ " When requesting hourly or daily data, only the current hour or day is returned. When requesting the yearly aggregate, you may choose the"
-					+ " desired year using the 'year' parameter.")
+			.description("Monitoring data is sampled every 10 seconds. The hourly data holds the samples of the current hour. The daily data holds"
+					+ " an aggregate per hour of the current day, the current hour included and updated with each sample. The yearly data holds an aggregate"
+					+ " per day, completed with each hour that ends, the current day's ended hours included. When requesting the yearly aggregate, you may"
+					+ " choose the desired year using the 'year' parameter.")
 			.optional(false)
 			.values("hour", "day", "year")
 			.format(Parameter.Format.TEXT))
