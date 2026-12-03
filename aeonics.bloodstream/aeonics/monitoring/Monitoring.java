@@ -27,18 +27,20 @@ import aeonics.manager.Scheduler.Task;
 /**
  * Data is stored in a storage as JSON objects.
  * <ul>
- * <li><b>[year].json</b> contains the daily aggregates for a calendar year (365 data points).</li>
- * <li><b>.day</b> contains the hourly aggregates for the current calendar day (24 data points).</li>
+ * <li><b>[year].json</b> contains the daily aggregates for a calendar year (365 data points), each completed with an
+ * hour when the hour ends.</li>
+ * <li><b>.day</b> contains the hourly aggregates for the current calendar day (24 data points), each updated with
+ * every sample.</li>
  * <li><b>.hour</b> contains the 10s interval raw data points for the current clock hour (360 data points).</li>
  * <li><b>.metadata</b> contains information about the current hour and current day for consistency across reboots.</li>
  * </ul>
  * 
- * The aggregates contain <code>min, max, sum, avg, std, count</code>.
+ * An aggregate holds, per group (the network, each thread), the count of samples <code>n</code>, and per metric
+ * <code>min, max, sum, avg, std</code> and <code>m2</code>, the sum of squared deviations that lets aggregates merge
+ * without the raw values. A sum stays at the largest value rather than overflow.
  */
 public class Monitoring 
 {
-	// TODO : improve aggregate by day/year insead of discard
-	
 	private AtomicBoolean enabled = new AtomicBoolean(false);
 	public void setup()
 	{
@@ -99,6 +101,7 @@ public class Monitoring
 			else
 			{
 				Registry.of(Probe.class).remove("usage");
+				forget();
 			}
 		});
 		
@@ -135,31 +138,23 @@ public class Monitoring
 	}
 	
 	/**
-	 * Clean the intermediate daily and hourly values if needed
-	 * @param time the current time
+	 * The metrics of the network usage, one value of each per sample
 	 */
-	private void cleanupIfNeeded(ZonedDateTime time)
+	private static final String[] NETWORK = { "read", "write", "connect" };
+	
+	/**
+	 * The metrics of a thread, one value of each per sample
+	 */
+	private static final String[] THREAD = { "cpu_time", "blocked_count", "blocked_time", "waited_count", "waited_time" };
+	
+	/**
+	 * Forgets the reference values of the last sample, so that the first sample after monitoring is enabled again
+	 * only sets the reference, and never holds the whole disabled period
+	 */
+	private synchronized void forget()
 	{
-		Data meta = storage().getData(".metadata");
-		
-		boolean dayChanged = meta == null || meta.isEmpty() || 
-			meta.asInt("year") != time.getYear() ||
-            meta.asInt("month") != time.getMonthValue() ||
-            meta.asInt("day") != time.getDayOfMonth();
-
-		boolean hourChanged = dayChanged ||
-			meta.asInt("hour") != time.getHour();
-
-		if( dayChanged ) storage().put(".day", Data.map());
-		if( hourChanged ) storage().put(".hour", Data.map());
-		if( dayChanged || hourChanged )
-			storage().put(".metadata", Data.map()
-				.put("boot", Boot.BOOT_TIME)
-				.put("year", time.getYear())
-				.put("month", time.getMonthValue())
-				.put("day", time.getDayOfMonth())
-				.put("hour", time.getHour())
-				);
+		_previousThreadInfo = Data.map();
+		_previousNetworkInfo = Data.map();
 	}
 	
 	private synchronized void tick(ZonedDateTime time)
@@ -168,16 +163,12 @@ public class Monitoring
 		
 		try
 		{
+			// the first sample after a start holds the totals since the counters started, not the last 10 seconds: it
+			// only sets the reference of the next one
+			boolean first = _previousThreadInfo.isEmpty() && _previousNetworkInfo.isEmpty();
 			Data data = Data.map().put("threads", getThreadCPU()).put("network", getNetworkUsage());
-			time = time.minusSeconds(5);
-			cleanupIfNeeded(time);
-			
-			Storage.Type s = storage();
-			String key = "m" + leadingZeroes(time.getMinute()) + "s" + leadingZeroes(time.getSecond()/10*10);
-			s.put(".hour", s.getData(".hour").put(key, data));
-
-			if( time.getMinute() == 59 && time.getSecond() >= 50 )
-				aggregateHourly(time);
+			if( first ) return;
+			record(storage(), time.minusSeconds(5), data);
 		}
 		catch(Exception e)
 		{
@@ -186,340 +177,160 @@ public class Monitoring
 	}
 	
 	/**
-	 * Data is aggregated using Welford's online algorithm
-	 * @param time the time
+	 * Records a sample: the raw values are added to the current hour, and the sample is merged at once into the
+	 * aggregate of its hour, so that no aggregation ever reads the raw values back. When the hour changes, the
+	 * aggregate of the hour that ended is merged into the aggregate of its day, in the file of its year, whenever the
+	 * next sample comes, after a restart included.
+	 * @param s the monitoring storage
+	 * @param time the time of the sample
+	 * @param data the raw values: the threads and the network usage since the previous sample
 	 */
-	private void aggregateHourly(ZonedDateTime time)
+	private void record(Storage.Type s, ZonedDateTime time, Data data)
 	{
-		Storage.Type s = storage();
-		Data hour = s.getData(".hour");
+		Data meta = s.getData(".metadata");
+		boolean known = meta != null && !meta.isEmpty();
+		boolean dayChanged = !known
+			|| meta.asInt("year") != time.getYear()
+			|| meta.asInt("month") != time.getMonthValue()
+			|| meta.asInt("day") != time.getDayOfMonth();
+		boolean hourChanged = dayChanged || meta.asInt("hour") != time.getHour();
 		
-		Data network = null;
-		Data threads = Data.map();
-		int samples = 0;
-		for( int minute = 0; minute < 60; minute++ )
+		if( hourChanged )
 		{
-			for( int second = 0; second < 6; second++ )
+			// the hour that ended goes into its day before its values are cleared
+			if( known )
 			{
-				String key = "m" + leadingZeroes(minute) + "s" + second + "0";
-				Data data = hour.get(key);
-				if( data == null || data.isEmpty() ) continue;
-				
-				samples++;
-				
-				// network
+				Data ended = map(s.getData(".day")).get("h" + leadingZeroes(meta.asInt("hour")));
+				if( ended != null && !ended.isEmpty() )
 				{
-					if( network == null || !network.isMap() )
-					{
-						network = Data.map()
-							.put("n",  0)
-							.put("read",      Data.map().put("sum", 0).put("min", 0).put("max", 0).put("avg", 0).put("m2", 0))
-							.put("write", Data.map().put("sum", 0).put("min", 0).put("max", 0).put("avg", 0).put("m2", 0))
-							.put("connect",  Data.map().put("sum", 0).put("min", 0).put("max", 0).put("avg", 0).put("m2", 0))
-							;
-					}
-						
-					long v = data.get("network").asLong("read");
-					Data x = network.get("read");
-					x.put("sum", x.asLong("sum") + v);
-					double delta = v - x.asDouble("avg");
-					x.put("avg", x.asDouble("avg") + (delta / samples));
-					x.put("m2", x.asDouble("m2") + (delta * (v - x.asDouble("avg"))));
-					if( x.asLong("min") > v ) x.put("min", v);
-					if( x.asLong("max") < v ) x.put("max", v);
-					
-					v = data.get("network").asLong("write");
-					x = network.get("write");
-					x.put("sum", x.asLong("sum") + v);
-					delta = v - x.asDouble("avg");
-					x.put("avg", x.asDouble("avg") + (delta / samples));
-					x.put("m2", x.asDouble("m2") + (delta * (v - x.asDouble("avg"))));
-					if( x.asLong("min") > v ) x.put("min", v);
-					if( x.asLong("max") < v ) x.put("max", v);
-					
-					v = data.get("network").asLong("connect");
-					x = network.get("connect");
-					x.put("sum", x.asLong("sum") + v);
-					delta = v - x.asDouble("avg");
-					x.put("avg", x.asDouble("avg") + (delta / samples));
-					x.put("m2", x.asDouble("m2") + (delta * (v - x.asDouble("avg"))));
-					if( x.asLong("min") > v ) x.put("min", v);
-					if( x.asLong("max") < v ) x.put("max", v);
-				}
-				
-				for( Map.Entry<String, Data> id : data.get("threads").entrySet() )
-				{
-					Data values = id.getValue();
-					Data t = threads.get(id.getKey());
-					
-					if( t == null || !t.isMap() )
-					{
-						t = Data.map()
-							.put("name", id.getValue().get("name"))
-							.put("n",  0)
-							.put("cpu_time",      Data.map().put("sum", 0).put("min", 0).put("max", 0).put("avg", 0).put("m2", 0))
-							.put("blocked_count", Data.map().put("sum", 0).put("min", 0).put("max", 0).put("avg", 0).put("m2", 0))
-							.put("blocked_time",  Data.map().put("sum", 0).put("min", 0).put("max", 0).put("avg", 0).put("m2", 0))
-							.put("waited_count",  Data.map().put("sum", 0).put("min", 0).put("max", 0).put("avg", 0).put("m2", 0))
-							.put("waited_time",   Data.map().put("sum", 0).put("min", 0).put("max", 0).put("avg", 0).put("m2", 0))
-							;
-						threads.put(id.getKey(), t);
-					}
-					
-					long v = values.asLong("cpu_time");
-					Data x = t.get("cpu_time");
-					x.put("sum", x.asLong("sum") + v);
-					double delta = v - x.asDouble("avg");
-					x.put("avg", x.asDouble("avg") + (delta / samples));
-					x.put("m2", x.asDouble("m2") + (delta * (v - x.asDouble("avg"))));
-					if( x.asLong("min") > v ) x.put("min", v);
-					if( x.asLong("max") < v ) x.put("max", v);
-					
-					v = values.asLong("blocked_count");
-					x = t.get("blocked_count");
-					x.put("sum", x.asLong("sum") + v);
-					delta = v - x.asDouble("avg");
-					x.put("avg", x.asDouble("avg") + (delta / samples));
-					x.put("m2", x.asDouble("m2") + (delta * (v - x.asDouble("avg"))));
-					if( x.asLong("min") > v ) x.put("min", v);
-					if( x.asLong("max") < v ) x.put("max", v);
-					
-					v = values.asLong("blocked_time");
-					x = t.get("blocked_time");
-					x.put("sum", x.asLong("sum") + v);
-					delta = v - x.asDouble("avg");
-					x.put("avg", x.asDouble("avg") + (delta / samples));
-					x.put("m2", x.asDouble("m2") + (delta * (v - x.asDouble("avg"))));
-					if( x.asLong("min") > v ) x.put("min", v);
-					if( x.asLong("max") < v ) x.put("max", v);
-					
-					v = values.asLong("waited_count");
-					x = t.get("waited_count");
-					x.put("sum", x.asLong("sum") + v);
-					delta = v - x.asDouble("avg");
-					x.put("avg", x.asDouble("avg") + (delta / samples));
-					x.put("m2", x.asDouble("m2") + (delta * (v - x.asDouble("avg"))));
-					if( x.asLong("min") > v ) x.put("min", v);
-					if( x.asLong("max") < v ) x.put("max", v);
-					
-					v = values.asLong("waited_time");
-					x = t.get("waited_time");
-					x.put("sum", x.asLong("sum") + v);
-					delta = v - x.asDouble("avg");
-					x.put("avg", x.asDouble("avg") + (delta / samples));
-					x.put("m2", x.asDouble("m2") + (delta * (v - x.asDouble("avg"))));
-					if( x.asLong("min") > v ) x.put("min", v);
-					if( x.asLong("max") < v ) x.put("max", v);
+					String file = meta.asInt("year") + ".json";
+					String day = "m" + leadingZeroes(meta.asInt("month")) + "d" + leadingZeroes(meta.asInt("day"));
+					Data year = s.getData(file);
+					if( year == null || !year.isMap() ) year = Data.map();
+					s.put(file, year.put(day, merge(year.get(day), ended)));
 				}
 			}
+			if( dayChanged ) s.put(".day", Data.map());
+			// back to an hour of the same day, as when the clock goes back: that hour is already in its day
+			else
+			{
+				Data day = map(s.getData(".day"));
+				day.remove("h" + leadingZeroes(time.getHour()));
+				s.put(".day", day);
+			}
+			s.put(".hour", Data.map());
+			s.put(".metadata", Data.map()
+				.put("boot", Boot.BOOT_TIME)
+				.put("year", time.getYear())
+				.put("month", time.getMonthValue())
+				.put("day", time.getDayOfMonth())
+				.put("hour", time.getHour()));
 		}
 		
-		// network
-		{
-			network.put("n", samples);
-			
-			Data x = network.get("read");
-			x.put("std", Math.sqrt(x.asDouble("m2") / samples));
-			
-			x = network.get("write");
-			x.put("std", Math.sqrt(x.asDouble("m2") / samples));
-			
-			x = network.get("connect");
-			x.put("std", Math.sqrt(x.asDouble("m2") / samples));
-		}
+		String key = "m" + leadingZeroes(time.getMinute()) + "s" + leadingZeroes(time.getSecond() / 10 * 10);
+		s.put(".hour", map(s.getData(".hour")).put(key, data));
 		
-		for( Data t : threads )
-		{
-			t.put("n", samples);
-			
-			Data x = t.get("cpu_time");
-			x.put("std", Math.sqrt(x.asDouble("m2") / samples));
-			
-			x = t.get("blocked_count");
-			x.put("std", Math.sqrt(x.asDouble("m2") / samples));
-			
-			x = t.get("blocked_time");
-			x.put("std", Math.sqrt(x.asDouble("m2") / samples));
-			
-			x = t.get("waited_count");
-			x.put("std", Math.sqrt(x.asDouble("m2") / samples));
-			
-			x = t.get("waited_time");
-			x.put("std", Math.sqrt(x.asDouble("m2") / samples));
-		}
-		
-		s.put(".day", s.getData(".day").put("h" + leadingZeroes(time.getHour()), Data.map().put("threads", threads).put("network", network)));
-		
-		if( time.getHour() >= 23 )
-			aggregateDaily(time);
+		String hour = "h" + leadingZeroes(time.getHour());
+		Data day = map(s.getData(".day"));
+		s.put(".day", day.put(hour, merge(day.get(hour), sample(data))));
 	}
 	
 	/**
-	 * Data is aggregated using Parallel algorithm of Welford's online algorithm
-	 * @param time the time
+	 * Returns stored data as a map, an empty one when it is missing or is not a map
+	 * @param data the stored data
+	 * @return the map
 	 */
-	private void aggregateDaily(ZonedDateTime time)
+	private static Data map(Data data)
 	{
-		Storage.Type s = storage();
-		Data all = s.getData(".day");
-		
-		Data network = null;
+		return data == null || !data.isMap() ? Data.map() : data;
+	}
+	
+	/**
+	 * Returns the aggregate of a single sample: each metric is a statistic of one value
+	 * @param data the raw values: the threads and the network usage
+	 * @return the aggregate of the sample
+	 */
+	private static Data sample(Data data)
+	{
 		Data threads = Data.map();
-		for( int hour = 0; hour < 24; hour++ )
+		for( Map.Entry<String, Data> thread : data.get("threads").entrySet() )
+			threads.put(thread.getKey(), single(thread.getValue(), THREAD).put("name", thread.getValue().get("name")));
+		Data aggregate = Data.map().put("threads", threads);
+		if( !data.get("network").isEmpty() ) aggregate.put("network", single(data.get("network"), NETWORK));
+		return aggregate;
+	}
+	
+	/**
+	 * Returns a group of statistics of one value each
+	 * @param values the value of each metric
+	 * @param metrics the metrics
+	 * @return the group: its count of samples, and a statistic per metric
+	 */
+	private static Data single(Data values, String[] metrics)
+	{
+		Data group = Data.map().put("n", 1);
+		for( String metric : metrics )
 		{
-			Data data = all.get("h" + leadingZeroes(hour));
-			if( data == null || data.isEmpty() ) continue;
-			
-			// network
-			{
-				if( network == null || !network.isMap() )
-				{
-					network = Data.map()
-						.put("n",  0)
-						.put("read",      Data.map().put("sum", 0).put("min", 0).put("max", 0).put("avg", 0).put("m2", 0))
-						.put("write", Data.map().put("sum", 0).put("min", 0).put("max", 0).put("avg", 0).put("m2", 0))
-						.put("connect",  Data.map().put("sum", 0).put("min", 0).put("max", 0).put("avg", 0).put("m2", 0))
-						;
-				}
-				
-				long n = network.asLong("n") + data.get("network").asLong("n");
-				
-				Data m = data.get("network").get("read");
-				Data x = network.get("read");
-				x.put("sum", x.asLong("sum") + m.asLong("sum"));
-				double delta = x.asDouble("avg") - m.asDouble("avg");
-				x.put("avg", ((x.asDouble("avg") * x.asLong("n")) + (m.asDouble("avg") * data.get("network").asLong("n"))) / n);
-			    x.put("m2", x.asDouble("m2") + m.asDouble("m2") + delta * delta * x.asLong("n") * data.get("network").asLong("n") / n);
-			    if( x.asLong("min") > m.asLong("min") ) x.put("min", m.asLong("min"));
-				if( x.asLong("max") < m.asLong("max") ) x.put("max", m.asLong("max"));
-				
-				m = data.get("network").get("write");
-				x = network.get("write");
-				x.put("sum", x.asLong("sum") + m.asLong("sum"));
-				delta = x.asDouble("avg") - m.asDouble("avg");
-				x.put("avg", ((x.asDouble("avg") * x.asLong("n")) + (m.asDouble("avg") * data.get("network").asLong("n"))) / n);
-			    x.put("m2", x.asDouble("m2") + m.asDouble("m2") + delta * delta * x.asLong("n") * data.get("network").asLong("n") / n);
-			    if( x.asLong("min") > m.asLong("min") ) x.put("min", m.asLong("min"));
-				if( x.asLong("max") < m.asLong("max") ) x.put("max", m.asLong("max"));
-				
-				m = data.get("network").get("connect");
-				x = network.get("connect");
-				x.put("sum", x.asLong("sum") + m.asLong("sum"));
-				delta = x.asDouble("avg") - m.asDouble("avg");
-				x.put("avg", ((x.asDouble("avg") * x.asLong("n")) + (m.asDouble("avg") * data.get("network").asLong("n"))) / n);
-			    x.put("m2", x.asDouble("m2") + m.asDouble("m2") + delta * delta * x.asLong("n") * data.get("network").asLong("n") / n);
-			    if( x.asLong("min") > m.asLong("min") ) x.put("min", m.asLong("min"));
-				if( x.asLong("max") < m.asLong("max") ) x.put("max", m.asLong("max"));
-				
-				network.put("n", n);
-			}
-			
-			for( Map.Entry<String, Data> id : data.entrySet() )
-			{
-				Data values = id.getValue();
-				Data t = threads.get(id.getKey());
-				
-				if( t == null || !t.isMap() )
-				{
-					t = Data.map()
-						.put("name", id.getValue().get("name"))
-						.put("n",  0)
-						.put("cpu_time",      Data.map().put("sum", 0).put("min", 0).put("max", 0).put("avg", 0).put("std", 0).put("m2",  0))
-						.put("blocked_count", Data.map().put("sum", 0).put("min", 0).put("max", 0).put("avg", 0).put("std", 0).put("m2",  0))
-						.put("blocked_time",  Data.map().put("sum", 0).put("min", 0).put("max", 0).put("avg", 0).put("std", 0).put("m2",  0))
-						.put("waited_count",  Data.map().put("sum", 0).put("min", 0).put("max", 0).put("avg", 0).put("std", 0).put("m2",  0))
-						.put("waited_time",   Data.map().put("sum", 0).put("min", 0).put("max", 0).put("avg", 0).put("std", 0).put("m2",  0))
-						;
-					threads.put(id.getKey(), t);
-				}
-				
-				long n = t.asLong("n") + values.asLong("n");
-				
-				Data m = values.get("cpu_time");
-				Data x = t.get("cpu_time");
-				x.put("sum", x.asLong("sum") + m.asLong("sum"));
-				double delta = x.asDouble("avg") - m.asDouble("avg");
-				x.put("avg", ((x.asDouble("avg") * x.asLong("n")) + (m.asDouble("avg") * values.asLong("n"))) / n);
-			    x.put("m2", x.asDouble("m2") + m.asDouble("m2") + delta * delta * x.asLong("n") * values.asLong("n") / n);
-			    if( x.asLong("min") > m.asLong("min") ) x.put("min", m.asLong("min"));
-				if( x.asLong("max") < m.asLong("max") ) x.put("max", m.asLong("max"));
-				
-				m = values.get("blocked_count");
-				x = t.get("blocked_count");
-				x.put("sum", x.asLong("sum") + values.get("blocked_count").asLong("sum"));
-				delta = x.asDouble("avg") - m.asDouble("avg");
-				x.put("avg", ((x.asDouble("avg") * x.asLong("n")) + (m.asDouble("avg") * values.asLong("n"))) / n);
-			    x.put("m2", x.asDouble("m2") + m.asDouble("m2") + delta * delta * x.asLong("n") * values.asLong("n") / n);
-			    if( x.asLong("min") > m.asLong("min") ) x.put("min", m.asLong("min"));
-				if( x.asLong("max") < m.asLong("max") ) x.put("max", m.asLong("max"));
-				
-				m = values.get("blocked_time");
-				x = t.get("blocked_time");
-				x.put("sum", x.asLong("sum") + values.get("blocked_time").asLong("sum"));
-				delta = x.asDouble("avg") - m.asDouble("avg");
-				x.put("avg", ((x.asDouble("avg") * x.asLong("n")) + (m.asDouble("avg") * values.asLong("n"))) / n);
-			    x.put("m2", x.asDouble("m2") + m.asDouble("m2") + delta * delta * x.asLong("n") * values.asLong("n") / n);
-			    if( x.asLong("min") > m.asLong("min") ) x.put("min", m.asLong("min"));
-				if( x.asLong("max") < m.asLong("max") ) x.put("max", m.asLong("max"));
-				
-				m = values.get("waited_count");
-				x = t.get("waited_count");
-				x.put("sum", x.asLong("sum") + values.get("waited_count").asLong("sum"));
-				delta = x.asDouble("avg") - m.asDouble("avg");
-				x.put("avg", ((x.asDouble("avg") * x.asLong("n")) + (m.asDouble("avg") * values.asLong("n"))) / n);
-			    x.put("m2", x.asDouble("m2") + m.asDouble("m2") + delta * delta * x.asLong("n") * values.asLong("n") / n);
-			    if( x.asLong("min") > m.asLong("min") ) x.put("min", m.asLong("min"));
-				if( x.asLong("max") < m.asLong("max") ) x.put("max", m.asLong("max"));
-				
-				m = values.get("waited_time");
-				x = t.get("waited_time");
-				x.put("sum", x.asLong("sum") + values.get("waited_time").asLong("sum"));
-				delta = x.asDouble("avg") - m.asDouble("avg");
-				x.put("avg", ((x.asDouble("avg") * x.asLong("n")) + (m.asDouble("avg") * values.asLong("n"))) / n);
-			    x.put("m2", x.asDouble("m2") + m.asDouble("m2") + delta * delta * x.asLong("n") * values.asLong("n") / n);
-			    if( x.asLong("min") > m.asLong("min") ) x.put("min", m.asLong("min"));
-				if( x.asLong("max") < m.asLong("max") ) x.put("max", m.asLong("max"));
-				
-				t.put("n", n);
-			}
+			long v = values.asLong(metric);
+			group.put(metric, Data.map().put("sum", v).put("min", v).put("max", v).put("avg", (double) v).put("m2", 0.0).put("std", 0.0));
 		}
-		
-		// network
+		return group;
+	}
+	
+	/**
+	 * Merges two aggregates of the threads and the network usage, each thread with its own
+	 * @param a the first aggregate, kept and returned, or null or empty for none
+	 * @param b the second aggregate
+	 * @return the merged aggregate
+	 */
+	private static Data merge(Data a, Data b)
+	{
+		if( a == null || a.isEmpty() ) a = Data.map().put("threads", Data.map());
+		Data threads = a.get("threads");
+		if( !threads.isMap() ) { threads = Data.map(); a.put("threads", threads); }
+		for( Map.Entry<String, Data> thread : b.get("threads").entrySet() )
 		{
-			Data x = network.get("read");
-			x.put("std", Math.sqrt(x.asDouble("m2") / x.asLong("n")));
-			
-			x = network.get("write");
-			x.put("std", Math.sqrt(x.asDouble("m2") / x.asLong("n")));
-			
-			x = network.get("connect");
-			x.put("std", Math.sqrt(x.asDouble("m2") / x.asLong("n")));
+			Data merged = merge(threads.get(thread.getKey()), thread.getValue(), THREAD);
+			threads.put(thread.getKey(), merged.put("name", thread.getValue().get("name")));
 		}
-		
-		for( Data t : threads )
+		if( b.get("network").isMap() && !b.get("network").isEmpty() )
+			a.put("network", merge(a.get("network"), b.get("network"), NETWORK));
+		return a;
+	}
+	
+	/**
+	 * Merges two groups of statistics with the parallel form of Welford's algorithm: the counts, sums, extremes,
+	 * means and sums of squared deviations combine without the values themselves. A sum that would overflow stays at
+	 * the largest value.
+	 * @param a the first group, kept and returned, or null or empty for none
+	 * @param b the second group
+	 * @param metrics the metrics of the groups
+	 * @return the merged group
+	 */
+	private static Data merge(Data a, Data b, String[] metrics)
+	{
+		long nb = b.asLong("n");
+		if( a == null || a.isEmpty() || a.asLong("n") <= 0 ) return b.clone();
+		if( nb <= 0 ) return a;
+		long na = a.asLong("n");
+		long n = na + nb;
+		for( String metric : metrics )
 		{
-			Data x = t.get("cpu_time");
-			x.put("std", Math.sqrt(x.asDouble("m2") / x.asLong("n")));
-			
-			x = t.get("blocked_count");
-			x.put("std", Math.sqrt(x.asDouble("m2") / x.asLong("n")));
-			
-			x = t.get("blocked_time");
-			x.put("std", Math.sqrt(x.asDouble("m2") / x.asLong("n")));
-			
-			x = t.get("waited_count");
-			x.put("std", Math.sqrt(x.asDouble("m2") / x.asLong("n")));
-			
-			x = t.get("waited_time");
-			x.put("std", Math.sqrt(x.asDouble("m2") / x.asLong("n")));
+			Data x = a.get(metric);
+			Data y = b.get(metric);
+			double delta = y.asDouble("avg") - x.asDouble("avg");
+			double m2 = x.asDouble("m2") + y.asDouble("m2") + delta * delta * ((double) na * nb / n);
+			long sum;
+			try { sum = Math.addExact(x.asLong("sum"), y.asLong("sum")); }
+			catch(ArithmeticException e) { sum = x.asLong("sum") > 0 ? Long.MAX_VALUE : Long.MIN_VALUE; }
+			x.put("sum", sum)
+				.put("min", Math.min(x.asLong("min"), y.asLong("min")))
+				.put("max", Math.max(x.asLong("max"), y.asLong("max")))
+				.put("avg", x.asDouble("avg") + delta * ((double) nb / n))
+				.put("m2", m2)
+				.put("std", Math.sqrt(m2 / n));
 		}
-		
-		Data year = s.getData(time.getYear() + ".json");
-		if( year == null ) year = Data.map();
-		
-		s.put(time.getYear() + ".json", year.put("m" + leadingZeroes(time.getMonthValue()) + "d" + leadingZeroes(time.getDayOfMonth()), 
-				Data.map().put("threads", threads).put("network", network)
-				));
+		return a.put("n", n);
 	}
 	
 	private ThreadMXBean mx = ManagementFactory.getThreadMXBean();
