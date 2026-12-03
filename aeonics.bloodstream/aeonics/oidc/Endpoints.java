@@ -5,6 +5,7 @@ import aeonics.entity.Registry;
 import aeonics.entity.security.Provider;
 import aeonics.http.Endpoint;
 import aeonics.http.Endpoint.Rest;
+import aeonics.http.HttpException;
 import aeonics.manager.Config;
 import aeonics.manager.Manager;
 import aeonics.manager.Security;
@@ -31,6 +32,9 @@ public class Endpoints
 		.process((parameters) ->
 		{
 			Provider.Type provider = Registry.of(Provider.class).get(Manager.of(Config.class).get(Security.class, "local.provider").asString());
+			// the endpoint is public: a misconfiguration is answered, not logged on every call
+			if( !(provider instanceof Provider.Remote) )
+				throw new HttpException(500, "The local identity provider is not configured");
 			return Data.map()
 				.put("id", provider.id())
 				.put("name", provider.name())
