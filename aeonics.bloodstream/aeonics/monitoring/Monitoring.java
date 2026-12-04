@@ -18,6 +18,7 @@ import aeonics.entity.Probe;
 import aeonics.entity.Registry;
 import aeonics.entity.Storage;
 import aeonics.manager.Config;
+import aeonics.manager.Executor;
 import aeonics.manager.Logger;
 import aeonics.manager.Manager;
 import aeonics.manager.Monitor;
@@ -35,7 +36,10 @@ import aeonics.manager.Scheduler.Task;
  * <li><b>.metadata</b> contains information about the current hour and current day for consistency across reboots.</li>
  * </ul>
  * 
- * An aggregate holds, per group (the network, each thread), the count of samples <code>n</code>, and per metric
+ * The threads are summed by executor pool (Priority, Normal, Background, and Other for every other thread): a pool
+ * shows the load and the contention of a kind of work, where a thread id or name means nothing from one run to the
+ * other.
+ * An aggregate holds, per group (the network, each pool), the count of samples <code>n</code>, and per metric
  * <code>min, max, sum, avg, std</code> and <code>m2</code>, the sum of squared deviations that lets aggregates merge
  * without the raw values. A sum stays at the largest value rather than overflow.
  */
@@ -278,7 +282,7 @@ public class Monitoring
 	}
 	
 	/**
-	 * Merges two aggregates of the threads and the network usage, each thread with its own
+	 * Merges two aggregates of the threads and the network usage, each pool of threads with its own
 	 * @param a the first aggregate, kept and returned, or null or empty for none
 	 * @param b the second aggregate
 	 * @return the merged aggregate
@@ -337,59 +341,62 @@ public class Monitoring
 	private Data _previousThreadInfo = Data.map();
 	
 	/**
-	 * Returns the thread metrics since last call
-	 * @return thread metrics since last call
+	 * Returns the executor pool of a thread
+	 * @param thread the thread, or null
+	 * @return Priority, Normal or Background, or Other for a thread of no executor pool
+	 */
+	private static String pool(Thread thread)
+	{
+		Executor executor = Manager.of(Executor.class);
+		if( thread == null || executor == null ) return "Other";
+		if( executor.isPriority(thread) ) return "Priority";
+		if( executor.isNormal(thread) ) return "Normal";
+		if( executor.isBackground(thread) ) return "Background";
+		return "Other";
+	}
+	
+	/**
+	 * Returns the thread metrics since last call, summed by pool: a thread id or name means nothing from one run to
+	 * the other, its pool does, and a pool shows the load and the contention of a kind of work
+	 * @return thread metrics since last call, by pool
 	 */
 	private synchronized Data getThreadCPU()
 	{
 		ThreadGroup group = Thread.currentThread().getThreadGroup().getParent();
 		Thread[] threads = new Thread[group.activeCount()];
 		group.enumerate(threads, true);
-		List<Long> ids = Arrays.stream(threads).mapToLong(t -> t.getId()).boxed().collect(Collectors.toList());
+		Map<Long, Thread> byId = Arrays.stream(threads).filter(t -> t != null).collect(Collectors.toMap(Thread::getId, t -> t, (a, b) -> a));
 		
 		Probe.Type p = Registry.of(Probe.class).get("usage");
 		if( p == null ) return Data.map();
 		Data currentThreadInfo = Data.map();
 		try { currentThreadInfo = p.report(); } catch(Exception t) { return Data.map(); }
 		
-		Data lvl1 = Data.map();
-		for( long threadId : ids )
+		Data pools = Data.map();
+		for( Map.Entry<Long, Thread> thread : byId.entrySet() )
 		{
-			Data now = currentThreadInfo.get("" + threadId);
+			Data now = currentThreadInfo.get("" + thread.getKey());
 			if( now == null || now.isEmpty() ) continue;
 			
-			Data last = _previousThreadInfo.get("" + threadId);
-			if( last == null || last.isEmpty() ) last = null;
-			
-			Data lvl2 = Data.map().put("name", now.get("name"));
-			lvl1.put(""+threadId, lvl2);
-			
-			long past = 0;
-			long current = 0;
-			
-			past = last == null || !last.containsKey("cpu_time") ? 0 : last.asLong("cpu_time");
-			current = now == null || !now.containsKey("cpu_time") ? 0 : now.asLong("cpu_time");
-			lvl2.put("cpu_time", current - past);
-			
-			past = last == null || !last.containsKey("blocked_count") ? 0 : last.asLong("blocked_count");
-			current = now == null || !now.containsKey("blocked_count") ? 0 : now.asLong("blocked_count");
-			lvl2.put("blocked_count", current - past);
-			
-			past = last == null || !last.containsKey("blocked_time") ? 0 : last.asLong("blocked_time");
-			current = now == null || !now.containsKey("blocked_time") ? 0 : now.asLong("blocked_time");
-			lvl2.put("blocked_time", current - past);
-			
-			past = last == null || !last.containsKey("waited_count") ? 0 : last.asLong("waited_count");
-			current = now == null || !now.containsKey("waited_count") ? 0 : now.asLong("waited_count");
-			lvl2.put("waited_count", current - past);
-			
-			past = last == null || !last.containsKey("waited_time") ? 0 : last.asLong("waited_time");
-			current = now == null || !now.containsKey("waited_time") ? 0 : now.asLong("waited_time");
-			lvl2.put("waited_time", current - past);
+			Data last = _previousThreadInfo.get("" + thread.getKey());
+			String name = pool(thread.getValue());
+			Data sum = pools.get(name);
+			if( sum == null || !sum.isMap() )
+			{
+				sum = Data.map().put("name", name);
+				for( String metric : THREAD ) sum.put(metric, 0L);
+				pools.put(name, sum);
+			}
+			for( String metric : THREAD )
+			{
+				long past = last == null || !last.containsKey(metric) ? 0 : last.asLong(metric);
+				long current = now.containsKey(metric) ? now.asLong(metric) : 0;
+				sum.put(metric, sum.asLong(metric) + (current - past));
+			}
 		}
 		
 		_previousThreadInfo = currentThreadInfo;
-		return lvl1;
+		return pools;
 	}
 
 	private Data _previousNetworkInfo = Data.map();
