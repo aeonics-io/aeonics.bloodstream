@@ -816,11 +816,10 @@ public class Endpoints
 			if( !response_type.equals("code") )
 				return redirectError(c, "unsupported_response_type", "Invalid response_type", params.asString("state"));
 			
+			// the redirect_uri the client sent, if any, is kept for the check at the token endpoint
 			String redirectUri = params.asString("redirect_uri");
 			if( !redirectUri.isBlank() && !redirectUri.equals(c.redirectUri()) )
 				return redirectError(c, "invalid_request", "Invalid redirect_uri", params.asString("state"));
-			else
-				redirectUri = c.redirectUri();
 			
 			// a missing method is plain, any other than S256 or plain is refused here (RFC 7636 sec. 4.4.1)
 			String method = params.asString("code_challenge_method");
@@ -964,6 +963,10 @@ public class Endpoints
 			RelyingParty.Type c = Registry.of(RelyingParty.class).get(data.asString("client"));
 			if( c == null || (!redirectUri.isBlank() && !redirectUri.equals(c.redirectUri())) )
 				throw new HttpException(400, Data.map().put("error", "invalid_client").put("error_description", "A5"));
+			
+			// a redirect_uri sent with the authorization is required here, identical (RFC 6749 sec. 4.1.3)
+			if( !data.isEmpty("redirect_uri") && !redirectUri.equals(data.asString("redirect_uri")) )
+				throw new HttpException(400, Data.map().put("error", "invalid_grant").put("error_description", "A11"));
 			
 			if( !data.isEmpty("code_challenge") || !codeVerifier.isBlank() )
 			{
@@ -1181,7 +1184,7 @@ public class Endpoints
             .format(Parameter.Format.TEXT))
 	    .add(new Parameter("redirect_uri")
             .summary("The redirect uri")
-            .description("The redirect_uri that matches the registered provider for verification in the authorization_code grant type.")
+            .description("The redirect_uri that matches the registered provider for verification in the authorization_code grant type. Required, identical, when the authorization request sent one.")
             .optional(true).defaultValue("")
             .format(Parameter.Format.TEXT))
 	    .add(new Parameter("code_verifier")
