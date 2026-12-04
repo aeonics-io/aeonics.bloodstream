@@ -1,8 +1,10 @@
 package aeonics.oidc.op;
 
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.Signature;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Objects;
 import java.util.StringJoiner;
@@ -246,6 +248,19 @@ public class Endpoints
 		.method("GET")
 		;
 	
+	/**
+	 * Encodes a key number as a JWK value (RFC 7518 sec. 6.3.1): the base64url encoding, without padding, of its
+	 * unsigned big-endian bytes, so without the leading zero byte a positive number may carry as its sign
+	 * @param value the non-negative number
+	 * @return the encoded value
+	 */
+	private static String jwk(BigInteger value)
+	{
+		byte[] bytes = value.toByteArray();
+		if( bytes.length > 1 && bytes[0] == 0 ) bytes = Arrays.copyOfRange(bytes, 1, bytes.length);
+		return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+	}
+	
 	private static final Endpoint.Rest.Type jwks = new Endpoint.Rest() { }
 		.template()
 		.summary("Provides the Json Web Key Set (JWK Set) used by this OP.")
@@ -262,8 +277,8 @@ public class Endpoints
 				.put("use", "sig")
 				.put("alg", "RS256")
 				.put("kid", "default")
-				.put("n", Base64.getEncoder().withoutPadding().encodeToString(Common.OP_PUBLIC_KEY.getModulus().toByteArray()))
-				.put("e", Base64.getEncoder().withoutPadding().encodeToString(Common.OP_PUBLIC_KEY.getPublicExponent().toByteArray()))
+				.put("n", jwk(Common.OP_PUBLIC_KEY.getModulus()))
+				.put("e", jwk(Common.OP_PUBLIC_KEY.getPublicExponent()))
 				));
 		})
 		.url("/oauth/jwks")
