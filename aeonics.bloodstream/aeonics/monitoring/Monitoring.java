@@ -362,8 +362,10 @@ public class Monitoring
 	 */
 	private synchronized Data getThreadCPU()
 	{
-		ThreadGroup group = Thread.currentThread().getThreadGroup().getParent();
-		Thread[] threads = new Thread[group.activeCount()];
+		// every thread of the JVM, from the root thread group, to find the pool of each thread the probe reports
+		ThreadGroup group = Thread.currentThread().getThreadGroup();
+		while( group.getParent() != null ) group = group.getParent();
+		Thread[] threads = new Thread[group.activeCount() * 2];
 		group.enumerate(threads, true);
 		Map<Long, Thread> byId = Arrays.stream(threads).filter(t -> t != null).collect(Collectors.toMap(Thread::getId, t -> t, (a, b) -> a));
 		
@@ -373,13 +375,16 @@ public class Monitoring
 		try { currentThreadInfo = p.report(); } catch(Exception t) { return Data.map(); }
 		
 		Data pools = Data.map();
-		for( Map.Entry<Long, Thread> thread : byId.entrySet() )
+		for( Map.Entry<String, Data> thread : currentThreadInfo.entrySet() )
 		{
-			Data now = currentThreadInfo.get("" + thread.getKey());
+			Data now = thread.getValue();
 			if( now == null || now.isEmpty() ) continue;
 			
-			Data last = _previousThreadInfo.get("" + thread.getKey());
-			String name = pool(thread.getValue());
+			Data last = _previousThreadInfo.get(thread.getKey());
+			Thread live = null;
+			try { live = byId.get(Long.parseLong(thread.getKey())); }
+			catch(NumberFormatException e) { /* not a thread id: Other */ }
+			String name = pool(live);
 			Data sum = pools.get(name);
 			if( sum == null || !sum.isMap() )
 			{
@@ -391,7 +396,8 @@ public class Monitoring
 			{
 				long past = last == null || !last.containsKey(metric) ? 0 : last.asLong(metric);
 				long current = now.containsKey(metric) ? now.asLong(metric) : 0;
-				sum.put(metric, sum.asLong(metric) + (current - past));
+				// a negative reading (a thread that ended while it was read) or a counter that went back adds nothing
+				sum.put(metric, sum.asLong(metric) + increase(past, current));
 			}
 		}
 		
@@ -399,6 +405,17 @@ public class Monitoring
 		return pools;
 	}
 
+	/**
+	 * Returns the increase of a counter between two readings, nothing for a negative reading or a counter that went back
+	 * @param past the previous reading
+	 * @param current the current reading
+	 * @return the increase, or 0
+	 */
+	private static long increase(long past, long current)
+	{
+		return past < 0 || current < 0 || current < past ? 0 : current - past;
+	}
+	
 	private Data _previousNetworkInfo = Data.map();
 	
 	/**
@@ -419,15 +436,15 @@ public class Monitoring
 		
 		past = _previousNetworkInfo == null || !_previousNetworkInfo.containsKey("read") ? 0 : _previousNetworkInfo.asLong("read");
 		current = currentNetworkInfo == null || !currentNetworkInfo.containsKey("read") ? 0 : currentNetworkInfo.asLong("read");
-		network.put("read", current - past);
+		network.put("read", increase(past, current));
 		
 		past = _previousNetworkInfo == null || !_previousNetworkInfo.containsKey("write") ? 0 : _previousNetworkInfo.asLong("write");
 		current = currentNetworkInfo == null || !currentNetworkInfo.containsKey("write") ? 0 : currentNetworkInfo.asLong("write");
-		network.put("write", current - past);
+		network.put("write", increase(past, current));
 		
 		past = _previousNetworkInfo == null || !_previousNetworkInfo.containsKey("connect") ? 0 : _previousNetworkInfo.asLong("connect");
 		current = currentNetworkInfo == null || !currentNetworkInfo.containsKey("connect") ? 0 : currentNetworkInfo.asLong("connect");
-		network.put("connect", current - past);
+		network.put("connect", increase(past, current));
 		
 		_previousNetworkInfo = currentNetworkInfo;
 		return network;
