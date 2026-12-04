@@ -192,6 +192,31 @@ public class Endpoints
 			.put("headers", Data.map().put("Location", location));
 	}
 	
+	/** whether the user is a member of one of the groups the client allows */
+	private static boolean member(RelyingParty.Type client, User.Type user)
+	{
+		for( Tuple<Entity, Data> group : client.relations("groups") )
+			if( user.isMemberOf((Group.Type) group.a) ) return true;
+		return false;
+	}
+	
+	/**
+	 * Ends the sign-in of a user the client allows, on its pending code: a trusted client, or scopes the user
+	 * already consented to, are consented at once; otherwise the user is sent to the consent page.
+	 * The consent step is given the pending code only, never a parameter of the caller.
+	 */
+	private static Data consented(RelyingParty.Type client, String code, String scope, User.Type user, Message request)
+	{
+		if( client.trusted() || Common.Consent.covers(user.id(), client.id(), scope) )
+		{
+			try { return consent.process(Data.map().put("code", code).put("granted", true), user, request); }
+			catch(HttpException e) { throw e; }
+			catch(Exception ex) { throw new RuntimeException(ex); }
+		}
+		else
+			return redirectResponse(Common.OP_ISSUER_URL + "/oauth/ui/consent?code=" + code);
+	}
+	
 	// =============================
 	//
 	// .well-known Endpoint
@@ -356,18 +381,7 @@ public class Endpoints
 				return redirectError(c, "access_denied", "Invalid credentials", data.asString("state"));
 			}
 
-			// check if user is allowed by the client groups
-			boolean member = false;
-			for( Tuple<Entity, Data> group : c.relations("groups") )
-			{
-				if( user.isMemberOf((Group.Type) group.a) )
-				{
-					member = true;
-					break;
-				}
-			}
-				
-			if( !member )
+			if( !member(c, user) )
 			{
 				Common.Code.remove(code);
 				return redirectError(c, "access_denied", "Missing group membership", data.asString("state"));
@@ -389,14 +403,7 @@ public class Endpoints
 					data.put("signin_token", Manager.of(Security.class).generateToken(user, Common.OP_ACCESS_TOKEN_TTL * 1000L, false, "signin").value());
 				Common.Code.put(code, data);
 				
-				if( c.trusted() || Common.Consent.covers(user.id(), data.asString("client"), data.asString("scope")) )
-				{
-					try { return consent.process(params.put("granted", true), user, request); }
-					catch(HttpException e) { throw e; }
-					catch(Exception ex) { throw new RuntimeException(ex); }
-				}
-				else
-					return redirectResponse(Common.OP_ISSUER_URL + "/oauth/ui/consent?code=" + code);
+				return consented(c, code, data.asString("scope"), user, request);
 			}
 		}
 	}
@@ -487,14 +494,7 @@ public class Endpoints
 					data.put("signin_token", Manager.of(Security.class).generateToken(user, Common.OP_ACCESS_TOKEN_TTL * 1000L, false, "signin").value());
 				Common.Code.put(code, data);
 				
-				if( c.trusted() || Common.Consent.covers(user.id(), data.asString("client"), data.asString("scope")) )
-				{
-					try { return consent.process(params.put("granted", true), user, request); }
-					catch(HttpException e) { throw e; }
-					catch(Exception ex) { throw new RuntimeException(ex); }
-				}
-				else
-					return redirectResponse(Common.OP_ISSUER_URL + "/oauth/ui/consent?code=" + code);
+				return consented(c, code, data.asString("scope"), user, request);
 			}
 		}
 	}
@@ -827,6 +827,10 @@ public class Endpoints
 			if( !method.isEmpty() && !method.equals("plain") && !method.equals("S256") )
 				return redirectError(c, "invalid_request", "Unsupported code_challenge_method", params.asString("state"));
 			
+			// a user already signed in is checked like at the login: no code for a user the client groups do not allow
+			if( user != User.ANONYMOUS && !member(c, user) )
+				return redirectError(c, "access_denied", "Missing group membership", params.asString("state"));
+			
 			String code = Manager.of(Security.class).randomHash();
 			
 			Common.Code.put(code, Data.map()
@@ -845,16 +849,7 @@ public class Endpoints
 			if( user == User.ANONYMOUS )
 				return redirectResponse(Common.OP_ISSUER_URL + "/oauth/ui/login?code=" + code);
 			else
-			{
-				if( c.trusted() || Common.Consent.covers(user.id(), c.id(), params.asString("scope")) )
-				{
-					try { return consent.process(params.put("granted", true), user, request); }
-					catch(HttpException e) { throw e; }
-					catch(Exception ex) { throw new RuntimeException(ex); }
-				}
-				else
-					return redirectResponse(Common.OP_ISSUER_URL + "/oauth/ui/consent?code=" + code);
-			}
+				return consented(c, code, params.asString("scope"), user, request);
 		}
 	}
 	
