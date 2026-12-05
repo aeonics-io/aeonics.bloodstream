@@ -186,15 +186,21 @@ public class Security
 			if( user == null || user == User.ANONYMOUS ) throw new HttpException(401);
 			
 			Provider.Type provider = Registry.of(Provider.class).get(data.asString("provider"));
-			if( !(provider instanceof OidcProvider.Type) || !provider.supports(user) ) throw new HttpException(400, "This provider is not linked");
+			if( !(provider instanceof OidcProvider.Type) ) throw new HttpException(400, "This provider is not linked");
 			if( isLocalSignIn(provider) ) throw new HttpException(400, "The local sign-in provider is not unlinked");
 			
-			boolean other = false;
-			for( Provider.Type p : Registry.of(Provider.class) )
-				if( p != provider && p.active() && p.supports(user) ) other = true;
-			if( !other ) throw new HttpException(400, "This provider is the only way to sign in");
-			
-			provider.leave(user);
+			// the checks and the unlink are one step per user: two unlinks of a user never both see another provider left
+			synchronized( user.lock() )
+			{
+				if( !provider.supports(user) ) throw new HttpException(400, "This provider is not linked");
+				
+				boolean other = false;
+				for( Provider.Type p : Registry.of(Provider.class) )
+					if( p != provider && p.active() && p.supports(user) ) other = true;
+				if( !other ) throw new HttpException(400, "This provider is the only way to sign in");
+				
+				provider.leave(user);
+			}
 			return Data.map().put("success", true);
 		})
 		.url("/api/security/me/link")
