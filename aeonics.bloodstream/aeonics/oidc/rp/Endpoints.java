@@ -125,8 +125,9 @@ public class Endpoints
 		PublicKey key;
 		if( Common.OP_ISSUER_URL.equals(payload.asString("iss")) )
 		{
-			key = Common.OP_PUBLIC_KEY;
-			if( key == null ) throw new SecurityException("The platform key is not available");
+			Common.SigningKey platform = Common.OP_KEY;
+			if( platform == null ) throw new SecurityException("The platform key is not available");
+			key = platform.publicKey;
 		}
 		else
 			key = provider.publicKey(header.asString("kid"));

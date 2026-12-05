@@ -1,13 +1,8 @@
 package local;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
-import java.security.KeyFactory;
-import java.security.KeyPair;
-import java.security.KeyPairGenerator;
-import java.security.interfaces.RSAPublicKey;
-import java.security.spec.PKCS8EncodedKeySpec;
-import java.security.spec.X509EncodedKeySpec;
 import java.util.Base64;
 
 import aeonics.Plugin;
@@ -178,15 +173,10 @@ public class Main extends Plugin
 			.rule(Parameter.Rule.DIGIT)
 			.format(Parameter.Format.NUMBER)
 			.defaultValue(5000));
-		c.declare(Security.class, new Parameter("oidc.op.jwt.public")
-			.summary("OIDC OP JWT public key")
-			.description("The public key used by this OIDC OP to verify the JWT signature. The key should be provided in PEM-encoded base64 format. It may be the path to a local file.")
-			.format(Parameter.Format.TEXT)
-			.defaultValue(() -> Data.empty()));
 		c.declare(Security.class, new Parameter("oidc.op.jwt.private")
 			.summary("OIDC OP JWT private key")
-			.description("The private key used by this OIDC OP to sign the JWT. Leave this value empty to let the system generate and manage the key in the vault (recommended). "
-				+ "It may be the path to a local PEM-encoded file managed outside of the system. If a PEM-encoded base64 key is provided directly, "
+			.description("The RSA private key used by this OIDC OP to sign the JWT, in PKCS#8 format; its public key is derived from it. Leave this value empty to let the system generate and manage the key in the vault (recommended), "
+				+ "which the admin rotate action replaces. It may be the path to a local PEM-encoded file managed outside of the system, read when this value is set. If a PEM-encoded base64 key is provided directly, "
 				+ "it is moved to the vault and cleared from the config. This value is not written to snapshots.")
 			.format(Parameter.Format.TEXT)
 			.snapshotable(false)
@@ -296,61 +286,28 @@ public class Main extends Plugin
 		c.watch(Security.class, "oidc.op.refresh_token.ttl", (key, value) -> Common.OP_REFRESH_TOKEN_TTL = value.asLong());
 		c.watch(Security.class, "oidc.op.auth_code.ttl", (key, value) -> Common.OP_AUTH_CODE_TTL = value.asLong());
 		c.watch(Security.class, "oidc.op.auth_code.max", (key, value) -> Common.OP_AUTH_CODE_MAX = value.asInt());
-		c.watch(Security.class, "oidc.op.jwt.public", (key, value) ->
-		{
-			if( value.isEmpty() ) { return; }
-			
-			String k = value.asString();
-			if( Files.isRegularFile(Paths.get(k)) )
-				k = new String(Files.readAllBytes(Paths.get(k)));
-			
-			Common.OP_PUBLIC_KEY = (RSAPublicKey) KeyFactory.getInstance("RSA").generatePublic(
-				new X509EncodedKeySpec(
-					Base64.getDecoder().decode(
-						k.replaceAll("\\n", "").replace("-----BEGIN PUBLIC KEY-----", "").replace("-----END PUBLIC KEY-----", "")))
-				);
-		});
 		c.watch(Security.class, "oidc.op.jwt.private", (key, value) ->
 		{
 			if( value.isEmpty() )
 			{
 				// the private key lives encrypted in the vault so that it never appears in the config or snapshot in clear form
-				Data stored = Manager.of(Vault.class).get("oidc.op.jwt.private");
+				Data stored = Manager.of(Vault.class).get(Common.OP_KEY_VAULT);
 				if( stored == null || stored.isEmpty() )
-				{
-					// generate a new key now
-					KeyPairGenerator keyGen = KeyPairGenerator.getInstance("RSA");
-		            keyGen.initialize(4096);
-		            KeyPair pair = keyGen.generateKeyPair();
-
-		            stored = Data.of(new String(Base64.getEncoder().encode(pair.getPrivate().getEncoded())));
-		            Manager.of(Vault.class).set("oidc.op.jwt.private", stored);
-		            Manager.of(Config.class).set(Security.class, "oidc.op.jwt.public", new String(Base64.getEncoder().encode(pair.getPublic().getEncoded())));
-				}
-
-				Common.OP_PRIVATE_KEY = KeyFactory.getInstance("RSA").generatePrivate(
-					new PKCS8EncodedKeySpec(
-						Base64.getDecoder().decode(
-							stored.asString().replaceAll("\\n", "").replace("-----BEGIN PRIVATE KEY-----", "").replace("-----END PRIVATE KEY-----", "")))
-					);
+					Common.newSigningKey();
+				else
+					Common.OP_KEY = new Common.SigningKey(stored.asString());
 			}
 			else if( Files.isRegularFile(Paths.get(value.asString())) )
 			{
 				// operator-provided key file, managed outside of the config and snapshot
-				String k = new String(Files.readAllBytes(Paths.get(value.asString())));
-
-				Common.OP_PRIVATE_KEY = KeyFactory.getInstance("RSA").generatePrivate(
-					new PKCS8EncodedKeySpec(
-						Base64.getDecoder().decode(
-							k.replaceAll("\\n", "").replace("-----BEGIN PRIVATE KEY-----", "").replace("-----END PRIVATE KEY-----", "")))
-					);
+				Common.OP_KEY = new Common.SigningKey(new String(Files.readAllBytes(Paths.get(value.asString())), StandardCharsets.US_ASCII));
 			}
 			else
 			{
 				// inline key in the config: move it to the vault, where it survives restarts encrypted, and wipe it
 				// from the config. The key value is preserved so that issued tokens remain valid.
-				Manager.of(Vault.class).set("oidc.op.jwt.private", Data.of(
-					value.asString().replaceAll("\\n", "").replace("-----BEGIN PRIVATE KEY-----", "").replace("-----END PRIVATE KEY-----", "")));
+				Common.SigningKey loaded = new Common.SigningKey(value.asString());
+				Manager.of(Vault.class).set(Common.OP_KEY_VAULT, Data.of(Base64.getEncoder().encodeToString(loaded.privateKey.getEncoded())));
 				// re-triggers the watch -> the key is loaded from the vault
 				Manager.of(Config.class).set(Security.class, "oidc.op.jwt.private", "");
 				Manager.of(Logger.class).warning(Security.class, "The OIDC OP private key was moved from the config to the vault.");

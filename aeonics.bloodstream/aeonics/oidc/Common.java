@@ -1,10 +1,17 @@
 package aeonics.oidc;
 
+import java.math.BigInteger;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.KeyFactory;
+import java.security.KeyPairGenerator;
 import java.security.MessageDigest;
 import java.security.PrivateKey;
+import java.security.interfaces.RSAPrivateCrtKey;
 import java.security.interfaces.RSAPublicKey;
+import java.security.spec.PKCS8EncodedKeySpec;
+import java.security.spec.RSAPublicKeySpec;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashSet;
@@ -21,6 +28,7 @@ import aeonics.manager.Config;
 import aeonics.manager.Manager;
 import aeonics.manager.Security;
 import aeonics.manager.Timeout.Tracker;
+import aeonics.manager.Vault;
 import aeonics.entity.security.Provider;
 import aeonics.entity.security.Token;
 import aeonics.entity.security.User;
@@ -168,15 +176,97 @@ public class Common
 	public static int OP_AUTH_CODE_MAX = 5000;
 	
 	/**
-	 * private key used for signing the id token 
+	 * The signing key of this OP, or null until it is loaded: one value, so that a token is never signed with one key
+	 * and named after another while the key changes
 	 */
-	public static PrivateKey OP_PRIVATE_KEY = null;
-	
+	public static volatile SigningKey OP_KEY = null;
+
 	/**
-	 * private key used to verify the id token signature 
+	 * The name of the vault entry that holds the signing key the system manages
 	 */
-	public static RSAPublicKey OP_PUBLIC_KEY = null;
-	
+	public static final String OP_KEY_VAULT = "oidc.op.jwt.private";
+
+	/**
+	 * The signing key of this OP: the private key that signs the id tokens, its public key and its key id
+	 */
+	public static final class SigningKey
+	{
+		/**
+		 * The private key that signs the id tokens
+		 */
+		public final PrivateKey privateKey;
+
+		/**
+		 * The public key that verifies them, derived from the private key so that the two always match
+		 */
+		public final RSAPublicKey publicKey;
+
+		/**
+		 * The key id: the JWK thumbprint of the public key (RFC 7638), so that another key always has another id
+		 */
+		public final String kid;
+
+		/**
+		 * Loads a signing key
+		 * @param encoded the PKCS#8 RSA private key, base64 encoded, with or without its PEM armor
+		 * @throws IllegalArgumentException if the value is not an RSA private key that carries its public exponent
+		 */
+		public SigningKey(String encoded)
+		{
+			try
+			{
+				String text = encoded.replace("-----BEGIN PRIVATE KEY-----", "").replace("-----END PRIVATE KEY-----", "").replaceAll("\\s", "");
+				PrivateKey key = KeyFactory.getInstance("RSA").generatePrivate(new PKCS8EncodedKeySpec(Base64.getDecoder().decode(text)));
+				if( !(key instanceof RSAPrivateCrtKey) )
+					throw new IllegalArgumentException("The signing key does not carry its public exponent");
+				RSAPrivateCrtKey crt = (RSAPrivateCrtKey) key;
+
+				this.privateKey = key;
+				this.publicKey = (RSAPublicKey) KeyFactory.getInstance("RSA").generatePublic(new RSAPublicKeySpec(crt.getModulus(), crt.getPublicExponent()));
+
+				// the members in lexicographic order and without spaces, as the thumbprint requires
+				String members = "{\"e\":\"" + jwk(publicKey.getPublicExponent()) + "\",\"kty\":\"RSA\",\"n\":\"" + jwk(publicKey.getModulus()) + "\"}";
+				this.kid = Base64.getUrlEncoder().withoutPadding().encodeToString(
+					MessageDigest.getInstance("SHA-256").digest(members.getBytes(StandardCharsets.US_ASCII)));
+			}
+			catch(IllegalArgumentException e) { throw e; }
+			catch(GeneralSecurityException e) { throw new IllegalArgumentException("Invalid signing key: " + e.getMessage(), e); }
+		}
+	}
+
+	/**
+	 * Generates a new signing key, stores it in the vault and makes it the signing key of this OP at once.
+	 * The previous key is gone: the tokens it signed no longer verify.
+	 * @return the new signing key
+	 */
+	public static synchronized SigningKey newSigningKey()
+	{
+		try
+		{
+			KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+			generator.initialize(4096);
+			String encoded = Base64.getEncoder().encodeToString(generator.generateKeyPair().getPrivate().getEncoded());
+			SigningKey key = new SigningKey(encoded);
+			Manager.of(Vault.class).set(OP_KEY_VAULT, Data.of(encoded));
+			OP_KEY = key;
+			return key;
+		}
+		catch(GeneralSecurityException e) { throw new IllegalStateException("No RSA key generator", e); }
+	}
+
+	/**
+	 * Encodes a key number as a JWK value (RFC 7518 sec. 6.3.1): the base64url encoding, without padding, of its
+	 * unsigned big-endian bytes, so without the leading zero byte a positive number may carry as its sign
+	 * @param value the non-negative number
+	 * @return the encoded value
+	 */
+	public static String jwk(BigInteger value)
+	{
+		byte[] bytes = value.toByteArray();
+		if( bytes.length > 1 && bytes[0] == 0 ) bytes = Arrays.copyOfRange(bytes, 1, bytes.length);
+		return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+	}
+
 	/**
 	 * The locks of the pending values, shared by every store: a fixed set, so that nothing accumulates
 	 */
