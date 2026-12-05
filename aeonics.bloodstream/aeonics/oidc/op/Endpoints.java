@@ -6,7 +6,10 @@ import java.security.MessageDigest;
 import java.security.Signature;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.StringJoiner;
 
 import aeonics.data.Data;
@@ -36,6 +39,9 @@ public class Endpoints
 {
 	private Endpoints() { /* no instances */ }
 
+	/** the scopes every token of the OP holds, whatever the scopes asked */
+	private static final String[] BASE_SCOPES = { "topic", "http" };
+	
 	/**
 	 * Validates the input scope based on the existing roles available for that registered client
 	 * @param client the registered client
@@ -47,7 +53,8 @@ public class Endpoints
 		Objects.requireNonNull(client);
 		Objects.requireNonNull(user);
 		
-		StringJoiner sj = new StringJoiner(" ").add("topic").add("http");
+		StringJoiner sj = new StringJoiner(" ");
+		for( String s : BASE_SCOPES ) sj.add(s);
 		String[] scopes = Common.scopes(scope);
 		for( String s : scopes )
 		{
@@ -1005,7 +1012,11 @@ public class Endpoints
 				;
 			
 			if( Arrays.asList(Common.scopes(data.asString("scope"))).contains("openid") )
+			{
+				// the granted scope tells that the openid scope was honoured: it is not a role, so not a scope of the access token
 				response.put("id_token", generateIdToken(c, user, data.asString("nonce"), token));
+				response.put("scope", "openid " + scope);
+			}
 			
 			return response;
 		}
@@ -1131,10 +1142,23 @@ public class Endpoints
 			if( since + Common.OP_REFRESH_TOKEN_TTL * 1000L <= System.currentTimeMillis() )
 				throw new HttpException(400, Data.map().put("error", "invalid_grant").put("error_description", "R6"));
 			
+			// any of the granted scope tokens, in any order (RFC 6749 sec. 6); openid comes with the id_token of the
+			// code exchange, it is never a scope of a token; the base scopes of every token are always kept
 			if( scope.isBlank() )
 				scope = data.asString("scope");
-			else if( !scope.equals(data.asString("scope")) )
-				throw new HttpException(400, Data.map().put("error", "invalid_scope").put("error_description", "R3"));
+			else
+			{
+				List<String> granted = Arrays.asList(Common.scopes(data.asString("scope")));
+				Set<String> asked = new LinkedHashSet<String>(Arrays.asList(BASE_SCOPES));
+				for( String s : Common.scopes(scope) )
+				{
+					if( s.equals("openid") ) continue;
+					if( !granted.contains(s) )
+						throw new HttpException(400, Data.map().put("error", "invalid_scope").put("error_description", "R3"));
+					asked.add(s);
+				}
+				scope = String.join(" ", asked);
+			}
 			
 			user = Registry.of(User.class).get(data.asString("user"));
 			if( user == null )
