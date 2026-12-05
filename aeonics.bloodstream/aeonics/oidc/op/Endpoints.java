@@ -1,6 +1,5 @@
 package aeonics.oidc.op;
 
-import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.Signature;
@@ -24,6 +23,7 @@ import aeonics.entity.security.Token;
 import aeonics.entity.security.User;
 import aeonics.http.Endpoint;
 import aeonics.http.HttpException;
+import aeonics.manager.Logger;
 import aeonics.manager.Manager;
 import aeonics.manager.Security;
 import aeonics.oidc.Common;
@@ -125,8 +125,10 @@ public class Endpoints
 	 */
 	private static String generateIdToken(RelyingParty.Type client, User.Type user, String nonce, String token) throws Exception
 	{
+		Common.SigningKey key = Common.signingKey();
+		if( key == null ) throw new IllegalStateException("The signing key is not available");
 		Signature signature = Signature.getInstance("SHA256withRSA");
-		signature.initSign(Common.OP_PRIVATE_KEY);
+		signature.initSign(key.privateKey);
 		
 		Data id_token = Data.map()
 			.put("iss", Common.OP_ISSUER_URL)
@@ -149,7 +151,7 @@ public class Endpoints
 			id_token.put("nonce", nonce);
 		
 		String jwt = 
-			  Base64.getUrlEncoder().withoutPadding().encodeToString(Data.map().put("alg", "RS256").put("kid", "default").put("typ", "JWT").toString().getBytes())
+			  Base64.getUrlEncoder().withoutPadding().encodeToString(Data.map().put("alg", "RS256").put("kid", key.kid).put("typ", "JWT").toString().getBytes())
 			+ "."
 			+ Base64.getUrlEncoder().withoutPadding().encodeToString(id_token.toString().getBytes());
 		
@@ -280,19 +282,6 @@ public class Endpoints
 		.method("GET")
 		;
 	
-	/**
-	 * Encodes a key number as a JWK value (RFC 7518 sec. 6.3.1): the base64url encoding, without padding, of its
-	 * unsigned big-endian bytes, so without the leading zero byte a positive number may carry as its sign
-	 * @param value the non-negative number
-	 * @return the encoded value
-	 */
-	private static String jwk(BigInteger value)
-	{
-		byte[] bytes = value.toByteArray();
-		if( bytes.length > 1 && bytes[0] == 0 ) bytes = Arrays.copyOfRange(bytes, 1, bytes.length);
-		return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-	}
-	
 	private static final Endpoint.Rest.Type jwks = new Endpoint.Rest() { }
 		.template()
 		.summary("Provides the Json Web Key Set (JWK Set) used by this OP.")
@@ -304,17 +293,39 @@ public class Endpoints
 			if( !request.metadata().asBool("tls") )
 				throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "This endpoint must be called using a secure TLS connection."));
 			
+			Common.SigningKey key = Common.signingKey();
+			if( key == null ) return Data.map().put("keys", Data.list());
 			return Data.map().put("keys", Data.list().add(Data.map()
 				.put("kty", "RSA")
 				.put("use", "sig")
 				.put("alg", "RS256")
-				.put("kid", "default")
-				.put("n", jwk(Common.OP_PUBLIC_KEY.getModulus()))
-				.put("e", jwk(Common.OP_PUBLIC_KEY.getPublicExponent()))
+				.put("kid", key.kid)
+				.put("n", Common.jwk(key.publicKey.getModulus()))
+				.put("e", Common.jwk(key.publicKey.getPublicExponent()))
 				));
 		})
 		.url("/oauth/jwks")
 		.method("GET")
+		;
+	
+	private static final Endpoint.Rest.Type rotate = new Endpoint.Rest() { }
+		.template()
+		.summary("Rotate the signing key of this OP.")
+		.description("Replaces the key this OP signs its id tokens with by a new one and returns its key id. The previous key is "
+			+ "gone at once: an id token it signed no longer verifies, and a client that cached the key set is expected to fetch it "
+			+ "again when it meets the new key id. Refused when the key is a file managed outside the system: replace that file instead.")
+		.create()
+		.<Endpoint.Rest.Type>cast()
+		.process((params, user) ->
+		{
+			String kid;
+			try { kid = Common.rotate().kid; }
+			catch(IllegalStateException e) { throw new HttpException(409, e.getMessage()); }
+			Manager.of(Logger.class).warning(Security.class, "The OIDC OP signing key was rotated by {}, new key id {}", user.name(), kid);
+			return Data.map().put("kid", kid);
+		})
+		.url("/api/admin/oidc/key/rotate")
+		.method("POST")
 		;
 	
 	// =============================
