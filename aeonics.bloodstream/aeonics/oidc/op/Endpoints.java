@@ -1004,7 +1004,7 @@ public class Endpoints
 				.put("scope", scope)
 				;
 			
-			if( data.asString("scope").contains("openid") )
+			if( Arrays.asList(Common.scopes(data.asString("scope"))).contains("openid") )
 				response.put("id_token", generateIdToken(c, user, data.asString("nonce"), token));
 			
 			return response;
