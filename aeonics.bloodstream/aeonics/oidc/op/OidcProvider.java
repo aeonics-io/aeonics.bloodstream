@@ -553,7 +553,7 @@ public class OidcProvider extends Provider
 				{
 					String s = v == null ? "" : v.asString();
 					if( s.isBlank() ) return true;
-					for( String scope : s.split(" ") )
+					for( String scope : Common.scopes(s) )
 						if( scope.equals("openid") ) return true;
 					return false;
 				}))
