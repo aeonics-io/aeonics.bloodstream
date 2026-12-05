@@ -115,8 +115,8 @@ public class Configuration
 	private static final Endpoint.Rest.Type set = new Endpoint.Rest() { }
 		.template()
 		.summary("Set a configuration parameter value")
-		.description("This endpoint overrides the current value of a specific configuration parameters. "
-				+ "If the specified parameter does not exist, it is created implicitly. "
+		.description("This endpoint overrides the current value of a specific configuration parameter. "
+				+ "If no plugin declares the specified parameter, it is declared as an optional parameter and its value is kept in snapshots. "
 				+ "If the value is not specified, the original value is replaced by null.")
 		.add(new Parameter("entity")
 			.summary("Entity type")
@@ -138,8 +138,13 @@ public class Configuration
 		.<Rest.Type>cast()
 		.process((params, user) ->
 		{
+			Config config = Manager.of(Config.class);
+			String entity = params.asString("entity"), name = params.asString("name");
+			// a value for a parameter no plugin declares is kept: the administrator who sets it declares the parameter
+			if( !params.isEmpty("value") && !Config.sanitize(entity).isEmpty() && !Config.sanitize(name).isEmpty() && !config.declared(entity, name) )
+				config.declare(entity, new Parameter(Config.sanitize(name)).optional(true));
 			// a value refused by the parameter rules is a client error, the message names the parameter
-			try { Manager.of(Config.class).set(params.asString("entity"), params.asString("name"), params.get("value")); }
+			try { config.set(entity, name, params.get("value")); }
 			catch(IllegalArgumentException e) { throw new HttpException(400, e.getMessage()); }
 			return null;
 		})
