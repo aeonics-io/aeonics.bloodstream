@@ -179,12 +179,26 @@ public class Common
 	 * The signing key of this OP, or null until it is loaded: one value, so that a token is never signed with one key
 	 * and named after another while the key changes
 	 */
-	public static volatile SigningKey OP_KEY = null;
+	private static volatile SigningKey OP_KEY = null;
 
 	/**
 	 * The name of the vault entry that holds the signing key the system manages
 	 */
 	public static final String OP_KEY_VAULT = "oidc.op.jwt.private";
+
+	/**
+	 * The name of the security configuration parameter that names a signing key managed outside the system
+	 */
+	public static final String OP_KEY_CONFIG = "oidc.op.jwt.private";
+
+	/**
+	 * Returns the signing key of this OP
+	 * @return the signing key, or null until it is loaded
+	 */
+	public static SigningKey signingKey()
+	{
+		return OP_KEY;
+	}
 
 	/**
 	 * The signing key of this OP: the private key that signs the id tokens, its public key and its key id
@@ -234,12 +248,58 @@ public class Common
 		}
 	}
 
+	// every change of the signing key holds the lock of this class, so that the key in use is always the one the vault
+	// or the configuration names, whatever the order in which a rotation and a configuration change run
+	
 	/**
-	 * Generates a new signing key, stores it in the vault and makes it the signing key of this OP at once.
+	 * Makes the key the system manages in the vault the signing key of this OP, a new one when the vault holds none
+	 */
+	public static synchronized void useManagedKey()
+	{
+		Data stored = Manager.of(Vault.class).get(OP_KEY_VAULT);
+		if( stored == null || stored.isEmpty() )
+			OP_KEY = generate();
+		else
+			OP_KEY = new SigningKey(stored.asString());
+	}
+	
+	/**
+	 * Stores a key in the vault as the key the system manages, without using it yet
+	 * @param key the key
+	 */
+	public static synchronized void storeManagedKey(SigningKey key)
+	{
+		Manager.of(Vault.class).set(OP_KEY_VAULT, Data.of(Base64.getEncoder().encodeToString(key.privateKey.getEncoded())));
+	}
+	
+	/**
+	 * Makes a key managed outside the system the signing key of this OP
+	 * @param key the key
+	 */
+	public static synchronized void useKey(SigningKey key)
+	{
+		OP_KEY = key;
+	}
+	
+	/**
+	 * Replaces the key the system manages by a new one and makes it the signing key of this OP at once.
 	 * The previous key is gone: the tokens it signed no longer verify.
 	 * @return the new signing key
+	 * @throws IllegalStateException if the signing key is managed outside the system
 	 */
-	public static synchronized SigningKey newSigningKey()
+	public static synchronized SigningKey rotate()
+	{
+		if( !Manager.of(Config.class).get(Security.class, OP_KEY_CONFIG).isEmpty() )
+			throw new IllegalStateException("The signing key is a file managed outside the system");
+		OP_KEY = generate();
+		return OP_KEY;
+	}
+	
+	/**
+	 * Generates a new 4096-bit key and stores it in the vault as the key the system manages
+	 * @return the new key
+	 */
+	private static SigningKey generate()
 	{
 		try
 		{
@@ -248,12 +308,11 @@ public class Common
 			String encoded = Base64.getEncoder().encodeToString(generator.generateKeyPair().getPrivate().getEncoded());
 			SigningKey key = new SigningKey(encoded);
 			Manager.of(Vault.class).set(OP_KEY_VAULT, Data.of(encoded));
-			OP_KEY = key;
 			return key;
 		}
 		catch(GeneralSecurityException e) { throw new IllegalStateException("No RSA key generator", e); }
 	}
-
+	
 	/**
 	 * Encodes a key number as a JWK value (RFC 7518 sec. 6.3.1): the base64url encoding, without padding, of its
 	 * unsigned big-endian bytes, so without the leading zero byte a positive number may carry as its sign

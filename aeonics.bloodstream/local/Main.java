@@ -173,7 +173,7 @@ public class Main extends Plugin
 			.rule(Parameter.Rule.DIGIT)
 			.format(Parameter.Format.NUMBER)
 			.defaultValue(5000));
-		c.declare(Security.class, new Parameter("oidc.op.jwt.private")
+		c.declare(Security.class, new Parameter(Common.OP_KEY_CONFIG)
 			.summary("OIDC OP JWT private key")
 			.description("The RSA private key used by this OIDC OP to sign the JWT, in PKCS#8 format; its public key is derived from it. Leave this value empty to let the system generate and manage the key in the vault (recommended), "
 				+ "which the admin rotate action replaces. It may be the path to a local PEM-encoded file managed outside of the system, read when this value is set. If a PEM-encoded base64 key is provided directly, "
@@ -286,30 +286,28 @@ public class Main extends Plugin
 		c.watch(Security.class, "oidc.op.refresh_token.ttl", (key, value) -> Common.OP_REFRESH_TOKEN_TTL = value.asLong());
 		c.watch(Security.class, "oidc.op.auth_code.ttl", (key, value) -> Common.OP_AUTH_CODE_TTL = value.asLong());
 		c.watch(Security.class, "oidc.op.auth_code.max", (key, value) -> Common.OP_AUTH_CODE_MAX = value.asInt());
-		c.watch(Security.class, "oidc.op.jwt.private", (key, value) ->
+		c.watch(Security.class, Common.OP_KEY_CONFIG, (key, value) ->
 		{
 			if( value.isEmpty() )
 			{
 				// the private key lives encrypted in the vault so that it never appears in the config or snapshot in clear form
-				Data stored = Manager.of(Vault.class).get(Common.OP_KEY_VAULT);
-				if( stored == null || stored.isEmpty() )
-					Common.newSigningKey();
-				else
-					Common.OP_KEY = new Common.SigningKey(stored.asString());
+				Common.useManagedKey();
 			}
 			else if( Files.isRegularFile(Paths.get(value.asString())) )
 			{
 				// operator-provided key file, managed outside of the config and snapshot
-				Common.OP_KEY = new Common.SigningKey(new String(Files.readAllBytes(Paths.get(value.asString())), StandardCharsets.US_ASCII));
+				Common.useKey(new Common.SigningKey(new String(Files.readAllBytes(Paths.get(value.asString())), StandardCharsets.US_ASCII)));
 			}
 			else
 			{
 				// inline key in the config: move it to the vault, where it survives restarts encrypted, and wipe it
 				// from the config. The key value is preserved so that issued tokens remain valid.
-				Common.SigningKey loaded = new Common.SigningKey(value.asString());
-				Manager.of(Vault.class).set(Common.OP_KEY_VAULT, Data.of(Base64.getEncoder().encodeToString(loaded.privateKey.getEncoded())));
+				Common.SigningKey loaded;
+				try { loaded = new Common.SigningKey(value.asString()); }
+				catch(IllegalArgumentException e) { throw new IllegalArgumentException("The OIDC OP private key is neither an existing file nor a valid key: " + e.getMessage(), e); }
+				Common.storeManagedKey(loaded);
 				// re-triggers the watch -> the key is loaded from the vault
-				Manager.of(Config.class).set(Security.class, "oidc.op.jwt.private", "");
+				Manager.of(Config.class).set(Security.class, Common.OP_KEY_CONFIG, "");
 				Manager.of(Logger.class).warning(Security.class, "The OIDC OP private key was moved from the config to the vault.");
 			}
 		});
