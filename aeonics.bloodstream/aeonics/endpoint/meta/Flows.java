@@ -287,11 +287,11 @@ public class Flows
 				return null;
 			
 			Flow.Type flow = Registry.of(Flow.class).get(parameters.asString("id"));
+			if( flow == null )
+				throw new HttpException(404);
+			
 			synchronized(flow)
 			{
-				if( flow == null )
-					throw new HttpException(404);
-				
 				if( !parameters.isMap("data") )
 					throw new HttpException(422, "Input data must be a json object");
 				

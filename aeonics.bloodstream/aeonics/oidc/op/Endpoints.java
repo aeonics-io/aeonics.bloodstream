@@ -387,7 +387,12 @@ public class Endpoints
 				data.put("signin_token", t.value());
 				user = t.user();
 				// a locked user is refused like invalid credentials, whichever way it signs in
-				if( user == null || Manager.of(Security.class).isLocked(user.id()) ) user = User.ANONYMOUS;
+				if( user != null && Manager.of(Security.class).isLocked(user.id()) )
+				{
+					Manager.of(Logger.class).audit(Security.class, "Authentication refused for {}: account locked", user.name());
+					user = User.ANONYMOUS;
+				}
+				if( user == null ) user = User.ANONYMOUS;
 			}
 			else
 				user = Manager.of(Security.class).authenticate(Registry.of(Provider.class).get(params.asString("provider")), params.get("credentials"));
