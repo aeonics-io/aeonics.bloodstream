@@ -68,7 +68,7 @@ public class Main extends Plugin
 			ep.<aeonics.http.Endpoint.Rest.Type>cast().process(Data.map()
 				.put("client_id", ADMIN_CLIENT_ID)
 				.put("redirect_uri", "/admin")
-				.put("name", "Bloodstream Admin"), User.SYSTEM);
+				.put("name", "Bloodstream Admin"), User.SYSTEM, null);
 		}
 		catch(Exception e)
 		{
@@ -81,7 +81,7 @@ public class Main extends Plugin
 				.put("client_id", OAUTH_UI_CLIENT_ID)
 				.put("redirect_uri", "/oauth/ui/login")
 				.put("name", "OAuth Login")
-				.put("scopes", Data.list().add("signin")), User.SYSTEM);
+				.put("scopes", Data.list().add("signin")), User.SYSTEM, null);
 		}
 		catch(Exception e)
 		{

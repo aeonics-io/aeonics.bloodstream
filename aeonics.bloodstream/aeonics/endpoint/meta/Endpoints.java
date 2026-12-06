@@ -300,16 +300,16 @@ public class Endpoints
 			try
 			{
 				Data registry = Data.map();
-				for( Data category : registry_categories.process() )
-					registry.put(category.asString(), registry_entities.process(Data.map().put("category", category)));
+				for( Data category : registry_categories.process(null, null, null) )
+					registry.put(category.asString(), registry_entities.process(Data.map().put("category", category), null, null));
 				
 				Data factory = Data.map();
-				for( Data category : factory_categories.process() )
-					factory.put(category.asString(), factory_templates.process(Data.map().put("category", category)));
+				for( Data category : factory_categories.process(null, null, null) )
+					factory.put(category.asString(), factory_templates.process(Data.map().put("category", category), null, null));
 				
 				return Data.map()
-					.put("plugins", plugins.process())
-					.put("managers", managers.process())
+					.put("plugins", plugins.process(null, null, null))
+					.put("managers", managers.process(null, null, null))
 					.put("registry", registry)
 					.put("factory", factory)
 					;
@@ -610,7 +610,7 @@ public class Endpoints
 				}
 			});
 			
-			Data details = plugins.process();
+			Data details = plugins.process(null, null, null);
 			for( Data p : details )
 				if( list.containsKey(p.asString("name")) )
 					list.get(p.asString("name")).put("summary", p.get("summary")).put("description", p.get("description"));
