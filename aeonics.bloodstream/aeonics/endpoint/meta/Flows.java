@@ -8,6 +8,8 @@ import aeonics.entity.Registry;
 import aeonics.http.Endpoint;
 import aeonics.http.HttpException;
 import aeonics.http.Endpoint.Rest;
+import aeonics.manager.Logger;
+import aeonics.manager.Manager;
 import aeonics.template.Parameter;
 import aeonics.util.Tuples;
 import aeonics.util.Tuples.Single;
@@ -187,7 +189,7 @@ public class Flows
 			)
 		.create()
 		.<Rest.Type>cast()
-		.process((parameters) ->
+		.process((parameters, user) ->
 		{
 			Step.Type step = Registry.of(Step.class).get(parameters.asString("from"));
 			if( step == null )
@@ -198,6 +200,7 @@ public class Flows
 				Registry.of(Step.class).get(parameters.asString("to")), 
 				parameters.asString("input"));
 			
+			Manager.of(Logger.class).audit(aeonics.manager.Security.class, "Flow link {} {} to {} {} removed by {}", step.id(), parameters.asString("output"), parameters.asString("to"), parameters.asString("input"), user.name());
 			return null;
 		})
 		.url(ROOT + "flow/link")
@@ -236,7 +239,7 @@ public class Flows
 			)
 		.create()
 		.<Rest.Type>cast()
-		.process((parameters) ->
+		.process((parameters, user) ->
 		{
 			Step.Type from = Registry.of(Step.class).get(parameters.asString("from"));
 			Step.Type to = Registry.of(Step.class).get(parameters.asString("to"));
@@ -254,6 +257,7 @@ public class Flows
 				parameters.asString("input"),
 				parameters.get("parameters"));
 			
+			Manager.of(Logger.class).audit(aeonics.manager.Security.class, "Flow link {} {} to {} {} added by {}", from.id(), parameters.asString("output"), to.id(), parameters.asString("input"), user.name());
 			return null;
 		})
 		.url(ROOT + "flow/link")
@@ -277,7 +281,7 @@ public class Flows
 			)
 		.create()
 		.<Rest.Type>cast()
-		.process((parameters) ->
+		.process((parameters, user) ->
 		{
 			if( parameters.asString("id").equals(ORPHAN_FLOW_ID) )
 				return null;
@@ -307,6 +311,7 @@ public class Flows
 					}
 				}
 			}
+			Manager.of(Logger.class).audit(aeonics.manager.Security.class, "Flow {} updated by {}", flow.id(), user.name());
 			return null;
 		})
 		.url(ROOT + "flow/{id}")

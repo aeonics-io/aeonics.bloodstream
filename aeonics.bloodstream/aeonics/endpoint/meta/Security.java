@@ -14,6 +14,7 @@ import aeonics.entity.security.User;
 import aeonics.http.Endpoint;
 import aeonics.http.HttpException;
 import aeonics.manager.Config;
+import aeonics.manager.Logger;
 import aeonics.manager.Manager;
 import aeonics.oidc.Common;
 import aeonics.oidc.TOTP;
@@ -201,6 +202,7 @@ public class Security
 				
 				provider.leave(user);
 			}
+			Manager.of(Logger.class).audit(aeonics.manager.Security.class, "Provider {} unlinked by {}", provider.id(), user.name());
 			return Data.map().put("success", true);
 		})
 		.url("/api/security/me/link")
@@ -309,6 +311,7 @@ public class Security
 			
 			// invalidate all tokens
 			Manager.of(aeonics.manager.Security.class).clearTokens(user);
+			Manager.of(Logger.class).audit(aeonics.manager.Security.class, "Password changed by {}", user.name());
 			
 			return Data.map().put("success", true);
 		})
@@ -367,6 +370,7 @@ public class Security
 				throw new HttpException(403, "Second factor proof mismatch");
 
 			factor.forget(user);
+			Manager.of(Logger.class).audit(aeonics.manager.Security.class, "Second factor {} removed by {}", factor.id(), user.name());
 
 			return Data.map().put("success", true);
 		})
@@ -463,6 +467,7 @@ public class Security
 				list[i] = scopes.asString(i);
 			
 			Token token = Manager.of(aeonics.manager.Security.class).generateToken(user, data.asLong("validity"), false, list);
+			Manager.of(Logger.class).audit(aeonics.manager.Security.class, "Token with scopes {} created by {}", token.scopes(), user.name());
 			
 			return Data.map().put("token", token.exportWithValue());
 		})
@@ -491,7 +496,10 @@ public class Security
 				.orElse(null);
 			
 			if( token != null )
+			{
 				Manager.of(aeonics.manager.Security.class).revokeToken(token);
+				Manager.of(Logger.class).audit(aeonics.manager.Security.class, "Token with scopes {} revoked by {}", token.scopes(), user.name());
+			}
 			
 			return Data.map().put("success", true);
 		})
@@ -536,6 +544,7 @@ public class Security
 			
 			Token rotate = Manager.of(aeonics.manager.Security.class).generateToken(user, token.validity(), false, token.scopes().toArray(new String[0]));
 			Manager.of(aeonics.manager.Security.class).revokeToken(token);
+			Manager.of(Logger.class).audit(aeonics.manager.Security.class, "Token with scopes {} rotated by {}", rotate.scopes(), user.name());
 			
 			return Data.map().put("token", rotate.exportWithValue());
 		})

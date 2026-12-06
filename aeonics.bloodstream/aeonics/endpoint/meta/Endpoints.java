@@ -367,7 +367,7 @@ public class Endpoints
 			)
 		.create()
 		.<Rest.Type>cast()
-		.process((parameters) ->
+		.process((parameters, user) ->
 		{
 			if( !Registry.has(parameters.asString("category")) )
 				throw new HttpException(404);
@@ -376,6 +376,7 @@ public class Endpoints
 			if( e == null )
 				throw new HttpException(404);
 			
+			Manager.of(Logger.class).audit(aeonics.manager.Security.class, "Entity {} {} deleted by {}", e.category(), e.id(), user.name());
 			return null; 
 		})
 		.url(ROOT + "entity/{category}/{id}")
@@ -403,7 +404,7 @@ public class Endpoints
 			)
 		.create()
 		.<Rest.Type>cast()
-		.process((parameters) ->
+		.process((parameters, user) ->
 		{
 			if( !Registry.has(parameters.asString("category")) )
 				throw new HttpException(404);
@@ -419,6 +420,7 @@ public class Endpoints
 			Entity e;
 			try { e = t.create(parameters.get("data")); }
 			catch(IllegalArgumentException x) { throw new HttpException(400, x.getMessage()); }
+			Manager.of(Logger.class).audit(aeonics.manager.Security.class, "Entity {} {} created by {}", e.category(), e.id(), user.name());
 			return Data.map().put("id", e.id());
 		})
 		.url(ROOT + "entity/{category}/{type}")
@@ -446,7 +448,7 @@ public class Endpoints
 			)
 		.create()
 		.<Rest.Type>cast()
-		.process((parameters) ->
+		.process((parameters, user) ->
 		{
 			if( !Registry.has(parameters.asString("category")) )
 				throw new HttpException(404);
@@ -461,6 +463,7 @@ public class Endpoints
 			// an input the template refuses is a caller error
 			try { Factory.of(e).update(parameters.get("data"), e); }
 			catch(IllegalArgumentException x) { throw new HttpException(400, x.getMessage()); }
+			Manager.of(Logger.class).audit(aeonics.manager.Security.class, "Entity {} {} updated by {}", e.category(), e.id(), user.name());
 			return null; 
 		})
 		.url(ROOT + "entity/{category}/{id}")

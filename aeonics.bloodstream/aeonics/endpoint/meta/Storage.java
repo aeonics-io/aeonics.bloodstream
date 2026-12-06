@@ -10,6 +10,8 @@ import aeonics.http.Endpoint;
 import aeonics.http.Endpoint.Rest;
 import aeonics.http.HttpException;
 import aeonics.http.Mime;
+import aeonics.manager.Logger;
+import aeonics.manager.Manager;
 import aeonics.template.Parameter;
 
 @SuppressWarnings("unused")
@@ -127,6 +129,7 @@ public class Storage
 			}
 			
 			s.put(path, file);
+			Manager.of(Logger.class).audit(aeonics.manager.Security.class, "Storage {} file {} written by {}", s.id(), path, user.name());
 			return null;
 		})
 		.url("/api/admin/storage/{id}/file")
@@ -193,6 +196,7 @@ public class Storage
 			if( s == null ) throw new HttpException(422, "Unknown storage");
 			
 			s.remove(params.asString("path"));
+			Manager.of(Logger.class).audit(aeonics.manager.Security.class, "Storage {} path {} deleted by {}", s.id(), params.asString("path"), user.name());
 			return null;
 		})
 		.url("/api/admin/storage/{id}/file")

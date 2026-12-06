@@ -39,8 +39,10 @@ public class Snapshots
 		.<Rest.Type>cast()
 		.process((params, user) ->
 		{
+			String name = Manager.of(Snapshot.class).create(params.asString("name")).await();
+			Manager.of(Logger.class).audit(aeonics.manager.Security.class, "Snapshot {} created by {}", name, user.name());
 			return Data.map()
-				.put("name", Manager.of(Snapshot.class).create(params.asString("name")).await())
+				.put("name", name)
 				.put("success", true);
 		})
 		.url("/api/admin/snapshot/create")
@@ -93,12 +95,18 @@ public class Snapshots
 		.process((params, user) ->
 		{
 			String name = params.asString("name");
+			// the restore replaces the users: the name is read before it runs
+			String by = user.name();
 			
 			// the restore stops the servers, this one included: it runs once this answer is sent, as the shutdown does
 			Manager.of(Scheduler.class).in((time) ->
 			{
-				try { Manager.of(Snapshot.class).restore(name); }
-				catch(Exception e) { Manager.of(Logger.class).warning(Snapshot.class, "Snapshot {} not restored: {}", name, e.getMessage()); }
+				try
+				{
+					Manager.of(Snapshot.class).restore(name);
+					Manager.of(Logger.class).audit(aeonics.manager.Security.class, "Snapshot {} restore started by {}", name, by);
+				}
+				catch(Exception e) { Manager.of(Logger.class).audit(aeonics.manager.Security.class, "Snapshot {} restore by {} refused: {}", name, by, e.getMessage()); }
 			}, 100);
 			return Data.map().put("success", true);
 		})
@@ -122,6 +130,7 @@ public class Snapshots
 			// an unknown or invalid snapshot name is the caller's mistake, any other failure is internal
 			try { Manager.of(Snapshot.class).remove(params.asString("name")); }
 			catch(IllegalArgumentException e) { throw new HttpException(400, e.getMessage()); }
+			Manager.of(Logger.class).audit(aeonics.manager.Security.class, "Snapshot {} deleted by {}", params.asString("name"), user.name());
 			return Data.map().put("success", true);
 		})
 		.url("/api/admin/snapshot/{name}")
@@ -154,6 +163,7 @@ public class Snapshots
 			try { Manager.of(Snapshot.class).upload(zip, params.asString("key")); }
 			// a refused snapshot is explained to the uploader, any other failure is internal and answered with a 500
 			catch(IllegalArgumentException e) { throw new HttpException(400, e.getMessage()); }
+			Manager.of(Logger.class).audit(aeonics.manager.Security.class, "Snapshot uploaded by {}", user.name());
 			return Data.map().put("success", true);
 		})
 		.url("/api/admin/snapshot/upload")
@@ -189,6 +199,7 @@ public class Snapshots
 				Manager.of(Logger.class).warning(Snapshot.class, "{}", e.getMessage());
 				throw e;
 			}
+			Manager.of(Logger.class).audit(aeonics.manager.Security.class, "Snapshot {} downloaded by {}", params.asString("name"), user.name());
 			return Data.map()
 				.put("isHttpResponse", true)
 				.put("code", 200)

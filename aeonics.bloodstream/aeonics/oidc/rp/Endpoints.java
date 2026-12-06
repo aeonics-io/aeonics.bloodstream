@@ -363,6 +363,7 @@ public class Endpoints
 				// reconcile group memberships (and hence roles) and mapped attributes from the provider
 				// config and the login claims
 				op.provision(user, claims);
+				Manager.of(Logger.class).audit(Security.class, "Authentication succeeded for {} through provider {}", user.name(), op.id());
 
 				// an app registered with its own scopes gets a token of these scopes, alongside the other tokens of the user
 				// and as long as a sign-in token of the platform provider; any other app gets the platform access token of
@@ -490,6 +491,7 @@ public class Endpoints
 				// the claims are checked again when they are bound: expired or foreign claims bind nothing
 				if( bound != user )
 					throw new HttpException(400, Data.map().put("error", "invalid_grant").put("error_description", "Invalid or expired sign-in"));
+				Manager.of(Logger.class).audit(Security.class, "Provider {} linked by {}", provider.id(), user.name());
 				return Data.map().put("linked", true);
 			}
 
@@ -568,7 +570,7 @@ public class Endpoints
 			.rule(Parameter.Rule.JSON_LIST))
 		.create()
 		.<Endpoint.Rest.Type>cast()
-		.process((params) ->
+		.process((params, user) ->
 		{
 			String redirectUri = params.asString("redirect_uri");
 			boolean fullUrl = redirectUri != null && (redirectUri.startsWith("https://") || redirectUri.startsWith("http://"));
@@ -599,6 +601,7 @@ public class Endpoints
 				.put("name", params.asString("name"))
 				.put("scopes", scopes)
 				.put("_time", System.currentTimeMillis()));
+			Manager.of(Logger.class).audit(Security.class, "OIDC app {} registered by {}", clientId, user.name());
 
 			return Data.map().put("client_id", clientId).put("redirect_uri", redirectUri);
 		})
@@ -631,6 +634,7 @@ public class Endpoints
 		.process((params, user) ->
 		{
 			Common.App.remove(params.asString("client_id"));
+			Manager.of(Logger.class).audit(Security.class, "OIDC app {} deleted by {}", params.asString("client_id"), user.name());
 			return null;
 		})
 		.url("/api/admin/oidc/app")

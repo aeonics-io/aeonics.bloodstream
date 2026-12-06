@@ -320,7 +320,7 @@ public class Endpoints
 		.process((params, user) ->
 		{
 			String kid = Common.rotate().kid;
-			Manager.of(Logger.class).warning(Security.class, "The OIDC OP signing key was rotated by {}, new key id {}", user.name(), kid);
+			Manager.of(Logger.class).audit(Security.class, "The OIDC OP signing key was rotated by {}, new key id {}", user.name(), kid);
 			return Data.map().put("kid", kid);
 		})
 		.url("/api/admin/oidc/key/rotate")
@@ -572,6 +572,8 @@ public class Endpoints
 			
 			if( !params.asBool("granted") ) // rejected consent
 			{
+				User.Type refusing = Registry.of(User.class).get(data.asString("user"));
+				Manager.of(Logger.class).audit(Security.class, "Consent to {} refused by {}", c.id(), refusing == null ? data.asString("user") : refusing.name());
 				Common.Code.remove(code);
 				return redirectError(c, "access_denied", "No consent", data.asString("state"));
 			}
@@ -594,6 +596,7 @@ public class Endpoints
 			
 			// save consent, for the scopes asked
 			Common.Consent.grant(user.id(), data.asString("client"), data.asString("scope"));
+			Manager.of(Logger.class).audit(Security.class, "Consent to {} for scopes {} granted by {}", c.id(), data.asString("scope"), user.name());
 			
 			// only a consented code is exchanged at the token endpoint
 			data.put("consented", true);
