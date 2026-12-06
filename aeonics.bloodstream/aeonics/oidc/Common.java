@@ -1,8 +1,15 @@
 package aeonics.oidc;
 
 import java.math.BigInteger;
+import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFileAttributes;
 import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
 import java.security.KeyPairGenerator;
@@ -187,9 +194,15 @@ public class Common
 	public static final String OP_KEY_VAULT = "oidc.op.jwt.private";
 
 	/**
-	 * The name of the security configuration parameter that names a signing key managed outside the system
+	 * The name of the security configuration parameter that names a signing key file, empty when the system manages the
+	 * key in the vault
 	 */
 	public static final String OP_KEY_CONFIG = "oidc.op.jwt.private";
+
+	/**
+	 * The size of the signing keys the system generates, and the least size of a signing key
+	 */
+	public static final int OP_KEY_BITS = 4096;
 
 	/**
 	 * Returns the signing key of this OP
@@ -235,6 +248,9 @@ public class Common
 					throw new IllegalArgumentException("The signing key does not carry its public exponent");
 				RSAPrivateCrtKey crt = (RSAPrivateCrtKey) key;
 
+				if( crt.getModulus().bitLength() < OP_KEY_BITS )
+					throw new IllegalArgumentException("The signing key has " + crt.getModulus().bitLength() + " bits, at least " + OP_KEY_BITS + " are required");
+				
 				this.privateKey = key;
 				this.publicKey = (RSAPublicKey) KeyFactory.getInstance("RSA").generatePublic(new RSAPublicKeySpec(crt.getModulus(), crt.getPublicExponent()));
 
@@ -258,7 +274,11 @@ public class Common
 	{
 		Data stored = Manager.of(Vault.class).get(OP_KEY_VAULT);
 		if( stored == null || stored.isEmpty() )
-			OP_KEY = generate();
+		{
+			SigningKey key = generate();
+			storeManagedKey(key);
+			OP_KEY = key;
+		}
 		else
 			OP_KEY = new SigningKey(stored.asString());
 	}
@@ -273,30 +293,76 @@ public class Common
 	}
 	
 	/**
-	 * Makes a key managed outside the system the signing key of this OP
-	 * @param key the key
+	 * Makes the key of a key file the signing key of this OP
+	 * @param file the key file
+	 * @throws IOException if the file cannot be read
+	 * @throws IllegalArgumentException if the file does not hold a valid signing key
 	 */
-	public static synchronized void useKey(SigningKey key)
+	public static synchronized void useKeyFile(Path file) throws IOException
 	{
-		OP_KEY = key;
+		OP_KEY = new SigningKey(new String(Files.readAllBytes(file), StandardCharsets.US_ASCII));
 	}
 	
 	/**
-	 * Replaces the key the system manages by a new one and makes it the signing key of this OP at once.
-	 * The previous key is gone: the tokens it signed no longer verify.
+	 * Replaces the signing key of this OP by a new one and uses it at once: in the vault when the system manages the
+	 * key, in the key file when the configuration names one. The previous key is gone: the tokens it signed no longer
+	 * verify.
 	 * @return the new signing key
-	 * @throws IllegalStateException if the signing key is managed outside the system
+	 * @throws IllegalStateException if the key file cannot be replaced, in which case the signing key is unchanged
 	 */
 	public static synchronized SigningKey rotate()
 	{
-		if( !Manager.of(Config.class).get(Security.class, OP_KEY_CONFIG).isEmpty() )
-			throw new IllegalStateException("The signing key is a file managed outside the system");
-		OP_KEY = generate();
-		return OP_KEY;
+		String file = Manager.of(Config.class).get(Security.class, OP_KEY_CONFIG).asString();
+		if( file.isEmpty() )
+		{
+			SigningKey key = generate();
+			storeManagedKey(key);
+			OP_KEY = key;
+			return key;
+		}
+		
+		// a key file reached through a symbolic link is the file the link points to: that file is replaced
+		Path target;
+		try { target = Paths.get(file).toRealPath(); }
+		catch(IOException e) { throw new IllegalStateException("The signing key file " + file + " cannot be found: " + e.getMessage(), e); }
+		if( !Files.isRegularFile(target) )
+			throw new IllegalStateException("The signing key file " + file + " is not a file");
+		
+		SigningKey key = generate();
+		String pem = "-----BEGIN PRIVATE KEY-----\n"
+			+ Base64.getMimeEncoder(64, "\n".getBytes(StandardCharsets.US_ASCII)).encodeToString(key.privateKey.getEncoded())
+			+ "\n-----END PRIVATE KEY-----\n";
+		
+		// the new content is written next to the file and moved over it, so the file always holds a whole key
+		Path temporary = null;
+		try
+		{
+			Path folder = target.toAbsolutePath().getParent();
+			temporary = Files.createTempFile(folder, ".signing-key", ".tmp");
+			Files.write(temporary, pem.getBytes(StandardCharsets.US_ASCII));
+			PosixFileAttributeView posix = Files.getFileAttributeView(target, PosixFileAttributeView.class);
+			if( posix != null )
+			{
+				PosixFileAttributes attributes = posix.readAttributes();
+				Files.setPosixFilePermissions(temporary, attributes.permissions());
+				// the group may only be kept when the system user belongs to it: the permissions are what protect the key
+				try { Files.getFileAttributeView(temporary, PosixFileAttributeView.class).setGroup(attributes.group()); }
+				catch(IOException ignore) { /* the file keeps the group of the system user */ }
+			}
+			Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+		}
+		catch(IOException | RuntimeException e)
+		{
+			if( temporary != null ) try { Files.deleteIfExists(temporary); } catch(IOException ignore) { /* the failure is reported */ }
+			throw new IllegalStateException("The signing key file " + file + " could not be replaced: " + e.getMessage(), e);
+		}
+		
+		OP_KEY = key;
+		return key;
 	}
 	
 	/**
-	 * Generates a new 4096-bit key and stores it in the vault as the key the system manages
+	 * Generates a new key of the size the system generates
 	 * @return the new key
 	 */
 	private static SigningKey generate()
@@ -304,11 +370,8 @@ public class Common
 		try
 		{
 			KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
-			generator.initialize(4096);
-			String encoded = Base64.getEncoder().encodeToString(generator.generateKeyPair().getPrivate().getEncoded());
-			SigningKey key = new SigningKey(encoded);
-			Manager.of(Vault.class).set(OP_KEY_VAULT, Data.of(encoded));
-			return key;
+			generator.initialize(OP_KEY_BITS);
+			return new SigningKey(Base64.getEncoder().encodeToString(generator.generateKeyPair().getPrivate().getEncoded()));
 		}
 		catch(GeneralSecurityException e) { throw new IllegalStateException("No RSA key generator", e); }
 	}

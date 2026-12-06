@@ -1,6 +1,5 @@
 package local;
 
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.Base64;
@@ -175,8 +174,9 @@ public class Main extends Plugin
 			.defaultValue(5000));
 		c.declare(Security.class, new Parameter(Common.OP_KEY_CONFIG)
 			.summary("OIDC OP JWT private key")
-			.description("The RSA private key used by this OIDC OP to sign the JWT, in PKCS#8 format; its public key is derived from it. Leave this value empty to let the system generate and manage the key in the vault (recommended), "
-				+ "which the admin rotate action replaces. It may be the path to a local PEM-encoded file managed outside of the system, read when this value is set. If a PEM-encoded base64 key is provided directly, "
+			.description("The RSA private key used by this OIDC OP to sign the JWT, in PKCS#8 format, of at least 4096 bits; its public key is derived from it. Leave this value empty to let the system generate and manage the key in the vault (recommended). "
+				+ "It may be the path to a local PEM-encoded key file, read when this value is set and at boot: a file replaced on disk is only used after the next boot or once this value is set again, "
+				+ "while the admin rotate action replaces the file and uses the new key at once. If a PEM-encoded base64 key is provided directly, "
 				+ "it is moved to the vault and cleared from the config. This value is not written to snapshots.")
 			.format(Parameter.Format.TEXT)
 			.snapshotable(false)
@@ -296,7 +296,7 @@ public class Main extends Plugin
 			else if( Files.isRegularFile(Paths.get(value.asString())) )
 			{
 				// operator-provided key file, managed outside of the config and snapshot
-				Common.useKey(new Common.SigningKey(new String(Files.readAllBytes(Paths.get(value.asString())), StandardCharsets.US_ASCII)));
+				Common.useKeyFile(Paths.get(value.asString()));
 			}
 			else
 			{

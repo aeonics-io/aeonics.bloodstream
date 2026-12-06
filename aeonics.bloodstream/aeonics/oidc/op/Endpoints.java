@@ -311,16 +311,15 @@ public class Endpoints
 	private static final Endpoint.Rest.Type rotate = new Endpoint.Rest() { }
 		.template()
 		.summary("Rotate the signing key of this OP.")
-		.description("Replaces the key this OP signs its id tokens with by a new one and returns its key id. The previous key is "
+		.description("Replaces the key this OP signs its id tokens with by a new one, uses it at once and returns its key id: in "
+			+ "the vault when the system manages the key, in the key file when the configuration names one. The previous key is "
 			+ "gone at once: an id token it signed no longer verifies, and a client that cached the key set is expected to fetch it "
-			+ "again when it meets the new key id. Refused when the key is a file managed outside the system: replace that file instead.")
+			+ "again when it meets the new key id. When the key file cannot be replaced, the request fails and the key is unchanged.")
 		.create()
 		.<Endpoint.Rest.Type>cast()
 		.process((params, user) ->
 		{
-			String kid;
-			try { kid = Common.rotate().kid; }
-			catch(IllegalStateException e) { throw new HttpException(409, e.getMessage()); }
+			String kid = Common.rotate().kid;
 			Manager.of(Logger.class).warning(Security.class, "The OIDC OP signing key was rotated by {}, new key id {}", user.name(), kid);
 			return Data.map().put("kid", kid);
 		})
