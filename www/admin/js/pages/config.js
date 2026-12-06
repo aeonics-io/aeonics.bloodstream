@@ -172,8 +172,8 @@ class ConfigPage extends Page
 				self.refresh();
 			}, (error) =>
 			{
-				// a refused value comes back as a 400 whose message names the parameter
-				var message = error && error.status == 400 && error.response && error.response.error && error.response.error.message;
+				// a refused value comes back as a 422 whose message names the parameter
+				var message = error && error.status == 422 && error.response && error.response.error && error.response.error.message;
 				Notify.error(Translator.get('config.edit.error') + (message ? ': ' + safeHtml(message) : ''));
 			});
 		}, () => {});

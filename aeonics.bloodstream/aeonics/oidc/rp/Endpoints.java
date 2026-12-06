@@ -266,6 +266,7 @@ public class Endpoints
 			.format(Parameter.Format.TEXT))
 		.create()
 		.<Endpoint.Rest.Type>cast()
+		.error(Common::protocolError)
 		.url("/oidc/login")
 		.method("GET")
 		;
@@ -536,6 +537,7 @@ public class Endpoints
 			.format(Parameter.Format.TEXT))
 		.create()
 		.<Endpoint.Rest.Type>cast()
+		.error(Common::protocolError)
 		.url("/oidc/token")
 		.method("POST")
 		;
