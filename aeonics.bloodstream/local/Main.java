@@ -1,6 +1,5 @@
 package local;
 
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.Base64;
@@ -297,7 +296,7 @@ public class Main extends Plugin
 			else if( Files.isRegularFile(Paths.get(value.asString())) )
 			{
 				// operator-provided key file, managed outside of the config and snapshot
-				Common.useKey(new Common.SigningKey(new String(Files.readAllBytes(Paths.get(value.asString())), StandardCharsets.US_ASCII)));
+				Common.useKeyFile(Paths.get(value.asString()));
 			}
 			else
 			{

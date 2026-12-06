@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFileAttributes;
 import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
 import java.security.KeyPairGenerator;
@@ -193,7 +194,8 @@ public class Common
 	public static final String OP_KEY_VAULT = "oidc.op.jwt.private";
 
 	/**
-	 * The name of the security configuration parameter that names a signing key managed outside the system
+	 * The name of the security configuration parameter that names a signing key file, empty when the system manages the
+	 * key in the vault
 	 */
 	public static final String OP_KEY_CONFIG = "oidc.op.jwt.private";
 
@@ -291,12 +293,14 @@ public class Common
 	}
 	
 	/**
-	 * Makes a key managed outside the system the signing key of this OP
-	 * @param key the key
+	 * Makes the key of a key file the signing key of this OP
+	 * @param file the key file
+	 * @throws IOException if the file cannot be read
+	 * @throws IllegalArgumentException if the file does not hold a valid signing key
 	 */
-	public static synchronized void useKey(SigningKey key)
+	public static synchronized void useKeyFile(Path file) throws IOException
 	{
-		OP_KEY = key;
+		OP_KEY = new SigningKey(new String(Files.readAllBytes(file), StandardCharsets.US_ASCII));
 	}
 	
 	/**
@@ -317,7 +321,10 @@ public class Common
 			return key;
 		}
 		
-		Path target = Paths.get(file);
+		// a key file reached through a symbolic link is the file the link points to: that file is replaced
+		Path target;
+		try { target = Paths.get(file).toRealPath(); }
+		catch(IOException e) { throw new IllegalStateException("The signing key file " + file + " cannot be found: " + e.getMessage(), e); }
 		if( !Files.isRegularFile(target) )
 			throw new IllegalStateException("The signing key file " + file + " is not a file");
 		
@@ -335,7 +342,13 @@ public class Common
 			Files.write(temporary, pem.getBytes(StandardCharsets.US_ASCII));
 			PosixFileAttributeView posix = Files.getFileAttributeView(target, PosixFileAttributeView.class);
 			if( posix != null )
-				Files.setPosixFilePermissions(temporary, posix.readAttributes().permissions());
+			{
+				PosixFileAttributes attributes = posix.readAttributes();
+				Files.setPosixFilePermissions(temporary, attributes.permissions());
+				// the group may only be kept when the system user belongs to it: the permissions are what protect the key
+				try { Files.getFileAttributeView(temporary, PosixFileAttributeView.class).setGroup(attributes.group()); }
+				catch(IOException ignore) { /* the file keeps the group of the system user */ }
+			}
 			Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
 		}
 		catch(IOException | RuntimeException e)
