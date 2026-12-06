@@ -379,13 +379,13 @@ public class Common
 	
 	/**
 	 * The error handler of the OAuth 2.0 protocol endpoints: a request refused for its content answers 400 with an
-	 * OAuth error (invalid_request unless it names its own), as the protocol requires (RFC 6749 sec. 4.1.2.1 and 5.2),
-	 * where other endpoints answer 422. Any other failure goes on unchanged.
+	 * OAuth error body (invalid_request unless it names its own), the form of the protocol error responses (RFC 6749
+	 * sec. 5.2), where other endpoints answer 422. Any other failure goes on unchanged.
 	 * @param params the parameters
 	 * @param user the user
 	 * @param error the failure
 	 * @return nothing: the failure is thrown again
-	 * @throws HttpException the refusal of the parameters
+	 * @throws HttpException the refusal, in the protocol form
 	 */
 	public static Object protocolError(Data params, User.Type user, Throwable error) throws HttpException
 	{
