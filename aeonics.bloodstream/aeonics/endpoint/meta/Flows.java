@@ -131,7 +131,7 @@ public class Flows
 		.process((parameters) ->
 		{
 			if( parameters.asString("id").equals(ORPHAN_FLOW_ID) )
-				return orphan.process(parameters);
+				return orphan.process(parameters, null, null);
 			
 			Flow.Type flow = Registry.of(Flow.class).get(parameters.asString("id"));
 			if( flow == null )
