@@ -147,7 +147,7 @@ public class Configuration
 				config.declare(entity, new Parameter(Config.sanitize(name)).optional(true));
 			// a value refused by the parameter rules is a client error, the message names the parameter
 			try { config.set(entity, name, params.get("value")); }
-			catch(IllegalArgumentException e) { throw new HttpException(400, e.getMessage()); }
+			catch(IllegalArgumentException e) { throw new HttpException(422, e.getMessage()); }
 			// the key only: a value may be a secret
 			Manager.of(Logger.class).audit(aeonics.manager.Security.class, "Config {} {} set by {}", entity, name, user.name());
 			return null;

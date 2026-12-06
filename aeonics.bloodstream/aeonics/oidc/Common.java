@@ -31,6 +31,7 @@ import aeonics.data.Data;
 import aeonics.entity.Message;
 import aeonics.entity.Registry;
 import aeonics.entity.Storage;
+import aeonics.http.HttpException;
 import aeonics.manager.Config;
 import aeonics.manager.Manager;
 import aeonics.manager.Security;
@@ -374,6 +375,25 @@ public class Common
 			return new SigningKey(Base64.getEncoder().encodeToString(generator.generateKeyPair().getPrivate().getEncoded()));
 		}
 		catch(GeneralSecurityException e) { throw new IllegalStateException("No RSA key generator", e); }
+	}
+	
+	/**
+	 * The error handler of the OAuth 2.0 protocol endpoints: a request refused for its content answers 400 with an
+	 * OAuth error (invalid_request unless it names its own), as the protocol requires (RFC 6749 sec. 4.1.2.1 and 5.2),
+	 * where other endpoints answer 422. Any other failure goes on unchanged.
+	 * @param params the parameters
+	 * @param user the user
+	 * @param error the failure
+	 * @return nothing: the failure is thrown again
+	 * @throws HttpException the refusal of the parameters
+	 */
+	public static Object protocolError(Data params, User.Type user, Throwable error) throws HttpException
+	{
+		if( !(error instanceof HttpException) || ((HttpException) error).code != 422 ) return null;
+		// an answer already in the protocol form is kept, with the protocol status
+		Data data = ((HttpException) error).data;
+		if( data != null && data.isMap() && data.get("error").isString() && !data.isEmpty("error") ) throw new HttpException(400, data);
+		throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", error.getMessage()));
 	}
 	
 	/**

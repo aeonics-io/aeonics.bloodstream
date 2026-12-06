@@ -944,6 +944,7 @@ public class Endpoints
 	private static final Endpoint.Rest.Type authorize_get = authorize_
 		.create()
 	    .<Endpoint.Rest.Type>cast()
+	    .error(Common::protocolError)
 	    .url("/oauth/authorize")
 	    .method("GET")
 	    ;
@@ -951,6 +952,7 @@ public class Endpoints
 	private static final Endpoint.Rest.Type authorize_post = authorize_
 	    .create()
 	    .<Endpoint.Rest.Type>cast()
+	    .error(Common::protocolError)
 	    .url("/oauth/authorize")
 	    .method("POST")
 	    ;
@@ -1271,6 +1273,7 @@ public class Endpoints
             .format(Parameter.Format.TEXT))
 	    .create()
 	    .<Endpoint.Rest.Type>cast()
+	    .error(Common::protocolError)
 	    .url("/oauth/token")
 	    .method("POST")
 	    ;
@@ -1346,6 +1349,7 @@ public class Endpoints
             .format(Parameter.Format.TEXT))
 	    .create()
 	    .<Endpoint.Rest.Type>cast()
+	    .error(Common::protocolError)
 	    .url("/oauth/revoke")
 	    .method("POST")
 	    ;
