@@ -106,7 +106,13 @@ public class Snapshots
 					Manager.of(Snapshot.class).restore(name);
 					Manager.of(Logger.class).audit(aeonics.manager.Security.class, "Snapshot {} restore started by {}", name, by);
 				}
-				catch(Exception e) { Manager.of(Logger.class).audit(aeonics.manager.Security.class, "Snapshot {} restore by {} refused: {}", name, by, e.getMessage()); }
+				// an unknown snapshot is a refusal, any other failure is internal
+				catch(IllegalArgumentException e) { Manager.of(Logger.class).audit(aeonics.manager.Security.class, "Snapshot {} restore by {} refused: {}", name, by, e.getMessage()); }
+				catch(Exception e)
+				{
+					Manager.of(Logger.class).audit(aeonics.manager.Security.class, "Snapshot {} restore by {} failed", name, by);
+					Manager.of(Logger.class).warning(Snapshot.class, "Snapshot {} not restored: {}", name, e.getMessage());
+				}
 			}, 100);
 			return Data.map().put("success", true);
 		})

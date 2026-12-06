@@ -363,7 +363,6 @@ public class Endpoints
 				// reconcile group memberships (and hence roles) and mapped attributes from the provider
 				// config and the login claims
 				op.provision(user, claims);
-				Manager.of(Logger.class).audit(Security.class, "Authentication succeeded for {} through provider {}", user.name(), op.id());
 
 				// an app registered with its own scopes gets a token of these scopes, alongside the other tokens of the user
 				// and as long as a sign-in token of the platform provider; any other app gets the platform access token of
@@ -385,6 +384,10 @@ public class Endpoints
 				}
 				else
 					token = Manager.of(Security.class).generateToken(user, op.accessTokenTtl() * 1000L, true, "topic", "http").value();
+
+				// a sign-in through the platform itself was already logged by its provider
+				if( !jwt.asString("iss").equals(Common.OP_ISSUER_URL) )
+					Manager.of(Logger.class).audit(Security.class, "Authentication succeeded for {} through provider {}", user.name(), op.id());
 
 				// deliver a one-time code to the registered redirect_uri; the app exchanges it for the token at
 				// /oidc/token, so the token never transits the url
@@ -601,7 +604,9 @@ public class Endpoints
 				.put("name", params.asString("name"))
 				.put("scopes", scopes)
 				.put("_time", System.currentTimeMillis()));
-			Manager.of(Logger.class).audit(Security.class, "OIDC app {} registered by {}", clientId, user.name());
+			// the apps the platform registers at boot are not logged
+			if( user != User.SYSTEM )
+				Manager.of(Logger.class).audit(Security.class, "OIDC app {} registered by {}", clientId, user.name());
 
 			return Data.map().put("client_id", clientId).put("redirect_uri", redirectUri);
 		})

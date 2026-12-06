@@ -218,7 +218,7 @@ public class Endpoints
 	{
 		if( client.trusted() || Common.Consent.covers(user.id(), client.id(), scope) )
 		{
-			try { return consent.process(Data.map().put("code", code).put("granted", true), user, request); }
+			try { return ((consent_) consent).automatic(code, user, request); }
 			catch(HttpException e) { throw e; }
 			catch(Exception ex) { throw new RuntimeException(ex); }
 		}
@@ -546,10 +546,21 @@ public class Endpoints
 		public Data process(Data params, User.Type user, Message request) throws Exception
 		{
 			// a step of the sign-in reads its code, checks it and writes it back: one step at a time per code
-			synchronized( Common.lock(params.asString("code")) ) { return step(params, user, request); }
+			synchronized( Common.lock(params.asString("code")) ) { return step(params, user, request, true); }
 		}
 		
-		private Data step(Data params, User.Type user, Message request) throws Exception
+		/**
+		 * Consents a pending code the user is not asked about: a trusted client, or scopes already consented to
+		 */
+		private Data automatic(String code, User.Type user, Message request) throws Exception
+		{
+			synchronized( Common.lock(code) ) { return step(Data.map().put("code", code).put("granted", true), user, request, false); }
+		}
+		
+		/**
+		 * The consent step; only the answer the user gave on the consent page is logged
+		 */
+		private Data step(Data params, User.Type user, Message request, boolean answered) throws Exception
 		{
 			if( !request.metadata().asBool("tls") )
 				throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "This endpoint must be called using a secure TLS connection."));
@@ -572,8 +583,11 @@ public class Endpoints
 			
 			if( !params.asBool("granted") ) // rejected consent
 			{
-				User.Type refusing = Registry.of(User.class).get(data.asString("user"));
-				Manager.of(Logger.class).audit(Security.class, "Consent to {} refused by {}", c.id(), refusing == null ? data.asString("user") : refusing.name());
+				if( answered )
+				{
+					User.Type refusing = Registry.of(User.class).get(data.asString("user"));
+					Manager.of(Logger.class).audit(Security.class, "Consent to {} refused by {}", c.id(), refusing == null ? data.asString("user") : refusing.name());
+				}
 				Common.Code.remove(code);
 				return redirectError(c, "access_denied", "No consent", data.asString("state"));
 			}
@@ -596,7 +610,8 @@ public class Endpoints
 			
 			// save consent, for the scopes asked
 			Common.Consent.grant(user.id(), data.asString("client"), data.asString("scope"));
-			Manager.of(Logger.class).audit(Security.class, "Consent to {} for scopes {} granted by {}", c.id(), data.asString("scope"), user.name());
+			if( answered )
+				Manager.of(Logger.class).audit(Security.class, "Consent to {} for scopes {} granted by {}", c.id(), data.asString("scope"), user.name());
 			
 			// only a consented code is exchanged at the token endpoint
 			data.put("consented", true);

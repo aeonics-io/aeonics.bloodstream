@@ -14,6 +14,7 @@ import aeonics.entity.security.Policy;
 import aeonics.entity.security.Provider;
 import aeonics.entity.security.Role;
 import aeonics.entity.security.Rule;
+import aeonics.entity.security.User;
 import aeonics.manager.Config;
 import aeonics.manager.Lifecycle;
 import aeonics.manager.Lifecycle.Phase;
@@ -67,7 +68,7 @@ public class Main extends Plugin
 			ep.<aeonics.http.Endpoint.Rest.Type>cast().process(Data.map()
 				.put("client_id", ADMIN_CLIENT_ID)
 				.put("redirect_uri", "/admin")
-				.put("name", "Bloodstream Admin"));
+				.put("name", "Bloodstream Admin"), User.SYSTEM);
 		}
 		catch(Exception e)
 		{
@@ -80,7 +81,7 @@ public class Main extends Plugin
 				.put("client_id", OAUTH_UI_CLIENT_ID)
 				.put("redirect_uri", "/oauth/ui/login")
 				.put("name", "OAuth Login")
-				.put("scopes", Data.list().add("signin")));
+				.put("scopes", Data.list().add("signin")), User.SYSTEM);
 		}
 		catch(Exception e)
 		{
