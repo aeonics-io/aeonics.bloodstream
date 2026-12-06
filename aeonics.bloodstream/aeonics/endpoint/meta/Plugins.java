@@ -13,6 +13,7 @@ import aeonics.http.Endpoint;
 import aeonics.http.HttpException;
 import aeonics.http.Endpoint.Rest;
 import aeonics.manager.Config;
+import aeonics.manager.Logger;
 import aeonics.manager.Manager;
 import aeonics.manager.Scheduler;
 import aeonics.manager.Snapshot;
@@ -57,6 +58,7 @@ public class Plugins
 				Path f = Path.of(params.get("file").asString("name")).normalize().getFileName();
 				
 				Files.write(p.resolve(f), jar);
+				Manager.of(Logger.class).audit(aeonics.manager.Security.class, "Plugin {} deployed by {}", f, user.name());
 			}
 			catch(HttpException e) { throw e; }
 			catch(Exception e) { throw new HttpException(422, e); }
@@ -88,6 +90,7 @@ public class Plugins
 				p = p.resolve(f);
 				if( !Files.isRegularFile(p) ) throw new IllegalArgumentException("Target plugin does not exist");
 				Files.delete(p);
+				Manager.of(Logger.class).audit(aeonics.manager.Security.class, "Plugin {} undeployed by {}", f, user.name());
 			}
 			// these messages are about the client's own input
 			catch(IllegalArgumentException e) { throw new HttpException(422, e.getMessage()); }
@@ -106,6 +109,7 @@ public class Plugins
 		.<Rest.Type>cast()
 		.process((params, user, request) ->
 		{
+			Manager.of(Logger.class).audit(aeonics.manager.Security.class, "System shutdown requested by {}", user.name());
 			Manager.of(Scheduler.class).in((time) -> { Boot.MAIN.interrupt(); }, 100);
 			return Data.map().put("success", true);
 		})

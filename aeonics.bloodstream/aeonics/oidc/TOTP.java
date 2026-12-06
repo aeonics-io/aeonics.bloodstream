@@ -135,6 +135,7 @@ public class TOTP
 					throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "Invalid verification code"));
 				
 				m.enroll(user, Data.map().put("secret", params.asString("secret")));
+				Manager.of(Logger.class).audit(Security.class, "Second factor {} enrolled by {}", m.id(), user.name());
 				return Data.empty();
 			}
 		}
@@ -220,7 +221,10 @@ public class TOTP
 			if( !Manager.of(Security.class).confirm(user, params.get("mfa")) )
 				throw new HttpException(403, Data.map().put("error", "invalid_request").put("error_description", "Second factor proof mismatch"));
 			for( Multifactor.Type m : totp )
+			{
 				m.forget(user);
+				Manager.of(Logger.class).audit(Security.class, "Second factor {} removed by {}", m.id(), user.name());
+			}
 			
 			return null;
 		})

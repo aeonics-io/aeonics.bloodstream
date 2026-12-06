@@ -6,6 +6,7 @@ import aeonics.http.Endpoint;
 import aeonics.http.Endpoint.Rest;
 import aeonics.http.HttpException;
 import aeonics.manager.Config;
+import aeonics.manager.Logger;
 import aeonics.manager.Manager;
 import aeonics.template.Parameter;
 
@@ -106,6 +107,7 @@ public class Configuration
 		.process((params, user) ->
 		{
 			Manager.of(Config.class).remove(params.asString("entity"), params.asString("name"));
+			Manager.of(Logger.class).audit(aeonics.manager.Security.class, "Config {} {} removed by {}", params.asString("entity"), params.asString("name"), user.name());
 			return null;
 		})
 		.url("/api/admin/config/{entity}/{name}")
@@ -146,6 +148,8 @@ public class Configuration
 			// a value refused by the parameter rules is a client error, the message names the parameter
 			try { config.set(entity, name, params.get("value")); }
 			catch(IllegalArgumentException e) { throw new HttpException(400, e.getMessage()); }
+			// the key only: a value may be a secret
+			Manager.of(Logger.class).audit(aeonics.manager.Security.class, "Config {} {} set by {}", entity, name, user.name());
 			return null;
 		})
 		.url("/api/admin/config/{entity}/{name}")
