@@ -848,6 +848,12 @@ public class Endpoints
 			if( c == null )
 				throw new HttpException(422, Data.map().put("error", "invalid_request").put("error_description", "Invalid relying party client_id"));
 			
+			// a redirect_uri that is not the registered one is never redirected to, nor is any error of this request
+			// (RFC 6749 sec. 4.1.2.1); the one the client sent, if any, is kept for the check at the token endpoint
+			String redirectUri = params.asString("redirect_uri");
+			if( !redirectUri.isBlank() && !redirectUri.equals(c.redirectUri()) )
+				throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "Invalid redirect_uri"));
+			
 			String response_type = params.asString("response_type");
 			
 			// no token is sent through the browser: only the authorization code flow is offered, the implicit and
@@ -855,11 +861,6 @@ public class Endpoints
 			// gets its tokens, the id_token included, from the code at the token endpoint
 			if( !response_type.equals("code") )
 				return redirectError(c, "unsupported_response_type", "Invalid response_type", params.asString("state"));
-			
-			// the redirect_uri the client sent, if any, is kept for the check at the token endpoint
-			String redirectUri = params.asString("redirect_uri");
-			if( !redirectUri.isBlank() && !redirectUri.equals(c.redirectUri()) )
-				return redirectError(c, "invalid_request", "Invalid redirect_uri", params.asString("state"));
 			
 			// a missing method is plain, any other than S256 or plain is refused here (RFC 7636 sec. 4.4.1)
 			String method = params.asString("code_challenge_method");
@@ -900,10 +901,9 @@ public class Endpoints
 	    .description("Handles OAuth 2.0 authorization requests based on the 'response_type', 'client_id', 'redirect_uri', 'scope', 'state', 'code_challenge', and 'code_challenge_method' parameters. The endpoint redirects with a code (code 302).")
 	    .add(new Parameter("response_type")
             .summary("The requested response type.")
-            .description("The only possible value is 'code'.")
+            .description("The only supported value is 'code': another one is redirected to the client with the unsupported_response_type error.")
             .optional(false)
-            .values("code")
-            .format(Parameter.Format.SELECT))
+            .format(Parameter.Format.TEXT))
 	    .add(new Parameter("client_id")
             .summary("The client id")
             .description("The client id that identifies the identity provider.")
