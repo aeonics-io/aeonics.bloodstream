@@ -846,7 +846,7 @@ public class Endpoints
 
 			RelyingParty.Type c = Registry.of(RelyingParty.class).get(params.asString("client_id"));
 			if( c == null )
-				throw new HttpException(422, Data.map().put("error", "invalid_request").put("error_description", "Invalid relying party client_id"));
+				throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "Invalid relying party client_id"));
 			
 			// a redirect_uri that is not the registered one is never redirected to, nor is any error of this request
 			// (RFC 6749 sec. 4.1.2.1); the one the client sent, if any, is kept for the check at the token endpoint
