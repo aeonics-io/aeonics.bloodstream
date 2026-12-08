@@ -739,6 +739,48 @@ public class Common
 		}
 		
 		/**
+		 * Records the app of the sign-in broker that received the token: the client it was issued to stays as it was
+		 * @param token the access token, issued to a client
+		 * @param app the client id of the app
+		 */
+		public static void app(String token, String app)
+		{
+			Storage.Type storage = storage();
+			if( storage != null )
+			{
+				byte[] m = storage.get(path + token);
+				if( m == null || m.length == 0 ) return;
+				storage.put(path + token, Json.decode(new String(m)).put("app", app));
+			}
+			else
+			{
+				Data state = local.get(token);
+				if( state != null ) state.put("app", app);
+			}
+		}
+		
+		/**
+		 * @param token the access token
+		 * @return the client id of the app of the sign-in broker that received the token, or null if none did
+		 */
+		public static String app(String token)
+		{
+			Data state;
+			Storage.Type storage = storage();
+			if( storage != null )
+			{
+				byte[] m = storage.get(path + token);
+				if( m == null || m.length == 0 ) return null;
+				state = Json.decode(new String(m));
+			}
+			else
+				state = local.get(token);
+			
+			if( state == null || state.isEmpty("app") ) return null;
+			return state.asString("app");
+		}
+		
+		/**
 		 * @param token the access token
 		 * @return the id of the client the token was issued to, or null if it is unknown
 		 */
@@ -903,6 +945,17 @@ public class Common
 				return local.get(clientId);
 		}
 
+		/**
+		 * Whether an app was registered by the platform itself at boot (its panel and console), not by a user
+		 * @param clientId the client id of the app
+		 * @return true for an app of the platform
+		 */
+		public static boolean platform(String clientId)
+		{
+			Data registration = get(clientId);
+			return registration != null && registration.asBool("platform");
+		}
+		
 		public static Data remove(String clientId)
 		{
 			Storage.Type storage = storage();

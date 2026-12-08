@@ -132,7 +132,7 @@ public class Security
 		.description("This endpoint starts linking an external sign-in provider to the current user. It returns a one-time ticket "
 			+ "to pass as the link parameter of a PKCE provider sign-in (/oidc/login). The binding is made only when the code of that "
 			+ "sign-in is redeemed at /oidc/token with its PKCE verifier and the same bearer token that asked for the ticket. "
-			+ "The ticket expires with the sign-in requests. A token issued to a client application is refused.")
+			+ "The ticket expires with the sign-in requests. A token issued to a client application other than the apps of the platform (its panel and console) is refused.")
 		.add(new Parameter("provider")
 			.summary("Provider")
 			.description("The id of the external provider to link")
@@ -296,12 +296,12 @@ public class Security
 
 			// verify current password, throttled like a login so a stolen token cannot brute force it
 			User.Type check = Manager.of(aeonics.manager.Security.class).authenticate(provider, Data.map().put("username", user.name()).put("password", data.asString("current_password")));
-			if( !check.id().equals(user.id()) ) throw new HttpException(403, "Invalid current password");
+			if( !check.id().equals(user.id()) ) throw new HttpException(400, "Invalid current password");
 			// a session token does not prove its holder has the second factor: the change asks for its proof too
 			if( Multifactor.enrolled(user) )
 			{
 				if( !Manager.of(aeonics.manager.Security.class).confirm(user, data.get("mfa")) )
-					throw new HttpException(403, "Invalid multifactor confirmation");
+					throw new HttpException(400, "Invalid multifactor confirmation");
 			}
 			else Manager.of(aeonics.manager.Security.class).recordSuccessfulAuthentication(user.id());
 
@@ -367,7 +367,7 @@ public class Security
 			// nothing to opt out of when the user is not enrolled with it; the proof of any factor of the user proves the ownership
 			if( !factor.enrolled(user) ) return Data.map().put("success", true);
 			if( !Manager.of(aeonics.manager.Security.class).confirm(user, data.get("mfa")) )
-				throw new HttpException(403, "Second factor proof mismatch");
+				throw new HttpException(400, "Second factor proof mismatch");
 
 			factor.forget(user);
 			Manager.of(Logger.class).audit(aeonics.manager.Security.class, "Second factor {} removed by {}", factor.id(), user.name());
@@ -417,20 +417,26 @@ public class Security
 		
 	/**
 	 * Refuses a request made with a token the OIDC provider issued to a client application: a client acts within what
-	 * the user granted it, and minting the keys of the user or linking an identity to its account is never part of it
+	 * the user granted it, and minting the keys of the user or linking an identity to its account is never part of it.
+	 * The apps the platform registers itself (its panel and console) act for their user and are not refused.
 	 * @param request the request
 	 */
 	private static void refuseClientToken(Message request)
 	{
 		Object token = request.metadata().get("token").get();
-		if( token instanceof Token && Common.Issued.client(((Token) token).value()) != null )
-			throw new HttpException(403, "Not allowed with a token issued to a client application");
+		if( !(token instanceof Token) ) return;
+		String value = ((Token) token).value();
+		if( Common.Issued.client(value) == null ) return;
+		// the apps of the platform itself (its panel and console) act for their user, the apps of others do not
+		String app = Common.Issued.app(value);
+		if( app != null && Common.App.platform(app) ) return;
+		throw new HttpException(400, "Not allowed with a token issued to a client application");
 	}
 	
 	private static final Endpoint.Rest.Type selfTokenGenerate = new Endpoint.Rest() { }
 		.template()
 		.summary("Generate api key")
-		.description("This endpoint generates and returns a bearer token (api key) for the current user with the specified scopes. A user enrolled with a second factor gives its proof, and a token issued to a client application is refused.")
+		.description("This endpoint generates and returns a bearer token (api key) for the current user with the specified scopes. A user enrolled with a second factor gives its proof, and a token issued to a client application other than the apps of the platform (its panel and console) is refused.")
 		.add(new Parameter("scopes")
 			.summary("Scopes")
 			.description("List of token scopes to include in the token")
@@ -460,7 +466,7 @@ public class Security
 			if( scopes.isEmpty() ) throw new HttpException(400, "Missing scopes");
 			// a token does not prove its holder has the second factor: a new key asks for its proof
 			if( Multifactor.enrolled(user) && !Manager.of(aeonics.manager.Security.class).confirm(user, data.get("mfa")) )
-				throw new HttpException(403, "Invalid multifactor confirmation");
+				throw new HttpException(400, "Invalid multifactor confirmation");
 			
 			String[] list = new String[scopes.size()];
 			for( int i = 0; i < list.length; i++ )
@@ -510,7 +516,7 @@ public class Security
 	private static final Endpoint.Rest.Type selfTokenRotate = new Endpoint.Rest() { }
 		.template()
 		.summary("Rotate api key")
-		.description("This endpoint rotates the specified token for the current user, the new value is returned. A user enrolled with a second factor gives its proof, and a token issued to a client application is refused.")
+		.description("This endpoint rotates the specified token for the current user, the new value is returned. A user enrolled with a second factor gives its proof, and a token issued to a client application other than the apps of the platform (its panel and console) is refused.")
 		.add(new Parameter("token")
 			.summary("Token")
 			.description("The token to rotate")
@@ -540,7 +546,7 @@ public class Security
 			
 			// a token does not prove its holder has the second factor: a new key value asks for its proof
 			if( Multifactor.enrolled(user) && !Manager.of(aeonics.manager.Security.class).confirm(user, data.get("mfa")) )
-				throw new HttpException(403, "Invalid multifactor confirmation");
+				throw new HttpException(400, "Invalid multifactor confirmation");
 			
 			Token rotate = Manager.of(aeonics.manager.Security.class).generateToken(user, token.validity(), false, token.scopes().toArray(new String[0]));
 			Manager.of(aeonics.manager.Security.class).revokeToken(token);
