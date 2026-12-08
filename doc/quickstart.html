@@ -157,25 +157,32 @@ $ systemctl start aeonics</pre>
 				<li><strong>AEONICS_MANAGER_LOGGER__LEVEL</strong> : the default log level before loading the custom config. 
 					The default value is <code>700</code>.</li>
 				<li><strong>AEONICS_MANAGER_SNAPSHOT__PATH</strong> : the default path to the snapshot storage location. The default value is 
-					<code>shapshots</code>.</li>
+					<code>snapshots</code>.</li>
 				<li><strong>AEONICS_MANAGER_SNAPSHOT__CURRENT</strong> : the name of the snapshot to load on startup. If not set, the latest snapshot is 
 					loaded. The default value is not set.</li>
-				<li><strong>AEONICS_SECURITY_ADMIN_HASH</strong> : the unique password hash of the admin user. This parameter does not have a default
-					value. If it is not specified, it will be generated at first startup. If this parameter is provided as command line parameter, then
-					it will be cleared and the rest of the application will not have access to it. If it is set as an environement variable, then
-					the value will be visible anywhere in the application.</li>
-				<li><strong>AEONICS_SECURITY_ADMIN_SALT</strong> : the unique salt used to hash the admin password. This parameter does not have a default
-					value. If it is not specified, it will be generated at first startup. If this parameter is provided as command line parameter, then
-					it will be cleared and the rest of the application will not have access to it. If it is set as an environement variable, then
-					the value will be visible anywhere in the application.</li>
-				<li><strong>AEONICS_SECURITY_VAULT_SALT</strong> : the unique salt used to hash secure secrets in the Vault manager. 
-					This parameter does not have a default value. If it is not specified, it will be generated at first startup. 
-					If this parameter is provided as command line parameter, then it will be cleared and the rest of the application will not 
-					have access to it. If it is set as an environement variable, then the value will be visible anywhere in the application.</li>
+				<li><strong>AEONICS_SECURITY_ADMIN_HASH</strong> and <strong>AEONICS_SECURITY_ADMIN_SALT</strong> : the password hash and salt of
+					the default admin user. If they are not specified at the first startup, a password is generated. A given hash only works with
+					the pepper it was made with: give <code>AEONICS_SECURITY_HASH_PEPPER</code> too, otherwise a new pepper is generated, the
+					admin cannot sign in and the first startup warns about it.</li>
+				<li><strong>AEONICS_SECURITY_HASH_PEPPER</strong> : the secret added to every password hash. If it is not specified at the first
+					startup, it is generated.</li>
+				<li><strong>AEONICS_SECURITY_VAULT_SALT</strong> : the unique salt used to protect the secrets of the Vault manager. If it is not
+					specified at the first startup, it is generated.</li>
+				<li><strong>AEONICS_SECURITY_SNAPSHOT_KEY</strong> : the key that encrypts the snapshots. If it is not specified at the first
+					startup, it is generated: snapshots are always encrypted.</li>
+				<li><strong>AEONICS_MANAGER_SECURITY__HASH_ROUNDS</strong> : the number of rounds of the password hash. The default value is
+					<code>100000</code>, which also applies to a value below <code>10000</code>.</li>
+				<li><strong>AEONICS_SECURITY_ADMIN_MFA</strong> : the multifactor seed of the default admin user. It is never generated: without
+					it, the admin enrolls at the first login.</li>
 				<li><strong>AEONICS_MANAGER_SECURITY__OIDCISSUER</strong> : the url prefix to connect to your instance.
 					The default value is <code>https://localhost</code>. <em>If this parameter is misconfigured, you will not be able to login.</em>
 					You may use the IP address of the machine or a domain name and specify the port if not using standard <code>443</code>.</li>
 			</ul>
+			<p>The secrets above (the <code>AEONICS_SECURITY_*</code> parameters) are read once at startup: given as command line parameters, they
+				are cleared and the rest of the application has no access to them, while environment variables stay visible to the process.
+				The pepper, the hash rounds, the vault salt and the snapshot key together decide whether the passwords, the vault and the
+				encrypted snapshots can be read: they must stay the same at every start. A missing secret is generated at the first startup only,
+				never again: on a later startup without it, the passwords, the vault and the snapshots cannot be read.</p>
 			<p>Any other configuration parameter from the system can be initialized using the same technique and will be available 
 				during the lifecycle <code>LOAD</code> phase.</p>
 		</section>
@@ -184,15 +191,23 @@ $ systemctl start aeonics</pre>
 			<h3>First login</h3>
 			<p>The system is ready once the lifecycle <code>RUN</code> phase has completed.
 				If an error happens during the startup, it will be displayed according to the default log level.</p>
-			<p>If you did not specify both <code>AEONICS_SECURITY_ADMIN_HASH</code> and <code>AEONICS_SECURITY_ADMIN_SALT</code> in absence of any previous
-				snapshot, then a new admin password will be randomly generated and it will be displayed in the console.</p>
+			<p>At the first startup, the secrets that were not specified are generated and displayed in the console, once, together with the
+				hash rounds in effect. Copy them into your environment before the next start.</p>
 			<pre>
 ****** CAUTION ******
-No default admin user hash/salt were provided. A new password was generated:
-        5a99853ab703261e02e834ebfa537bed897bfa9cd5811d30bce02dde24d26597
-To reuse this password without snapshot, use these command line arguments:
-        -DAEONICS_SECURITY_ADMIN_HASH=663d6ac944431aa2675937b8faebb9405e11f99af61b1cfc7c745f33f192d202
-        -DAEONICS_SECURITY_ADMIN_SALT=a9fc1ad7cd570b97f6d7fd3022f1d07209c0c1dd7732aaeb42c6f193d537a3da</pre>
+No value was given for some boot secrets: new ones were generated and are used by this start.
+The default admin user password was generated:
+	Username: admin
+	Password: 5a99853ab703261e02e834ebfa537bed897bfa9cd5811d30bce02dde24d26597
+Set these environment variables:
+	AEONICS_MANAGER_SECURITY__DEFAULTADMIN=admin
+	AEONICS_SECURITY_ADMIN_HASH=663d6ac944431aa2675937b8faebb9405e11f99af61b1cfc7c745f33f192d202
+	AEONICS_SECURITY_ADMIN_SALT=a9fc1ad7cd570b97f6d7fd3022f1d07209c0c1dd7732aaeb42c6f193d537a3da
+	AEONICS_SECURITY_HASH_PEPPER=...
+	AEONICS_SECURITY_VAULT_SALT=...
+	AEONICS_SECURITY_SNAPSHOT_KEY=...
+	AEONICS_MANAGER_SECURITY__HASH_ROUNDS=100000
+These values must stay the same at every start: a missing one is never generated again after the first boot.</pre>
 			<p>You can then use your browser and navigate to the address <em>https://[host]/admin</em> to access the Aeonics management interface.
 				The initial username is <code>admin</code> and the password is the one provided.</p>
 			<p>Note that any administrator user will be required to enroll with <strong>multifactor authentication</strong>.</p>
