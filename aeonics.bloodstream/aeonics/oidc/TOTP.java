@@ -88,7 +88,7 @@ public class TOTP
 				user = signInUser(params.asString("code"), false);
 			
 			if( user == User.ANONYMOUS || user == User.SYSTEM )
-				throw new HttpException(403, Data.map().put("error", "invalid_request").put("error_description", "Invalid user"));
+				throw new HttpException(401, Data.map().put("error", "invalid_request").put("error_description", "Invalid user"));
 			
 			// a user enrolls once per type of second factor
 			Multifactor.Type m = provider();
@@ -119,7 +119,7 @@ public class TOTP
 			user = signInUser(params.asString("code"), false);
 		
 		if( user == User.ANONYMOUS || user == User.SYSTEM )
-			throw new HttpException(403, Data.map().put("error", "invalid_request").put("error_description", "Invalid user"));
+			throw new HttpException(401, Data.map().put("error", "invalid_request").put("error_description", "Invalid user"));
 		
 		// a user enrolls once per type of second factor
 		Multifactor.Type m = provider();
@@ -210,7 +210,7 @@ public class TOTP
 				throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "This endpoint must be called using a secure TLS connection."));
 			
 			if( user == User.ANONYMOUS || user == User.SYSTEM )
-				throw new HttpException(403, Data.map().put("error", "invalid_request").put("error_description", "Invalid user"));
+				throw new HttpException(401, Data.map().put("error", "invalid_request").put("error_description", "Invalid user"));
 			
 			// this opt-out removes the TOTP factors only, and is a no-op when the user is enrolled with none
 			List<Multifactor.Type> totp = new ArrayList<Multifactor.Type>();
@@ -219,7 +219,7 @@ public class TOTP
 					totp.add(m);
 			if( totp.isEmpty() ) return null;
 			if( !Manager.of(Security.class).confirm(user, params.get("mfa")) )
-				throw new HttpException(403, Data.map().put("error", "invalid_request").put("error_description", "Second factor proof mismatch"));
+				throw new HttpException(400, Data.map().put("error", "invalid_request").put("error_description", "Second factor proof mismatch"));
 			for( Multifactor.Type m : totp )
 			{
 				m.forget(user);

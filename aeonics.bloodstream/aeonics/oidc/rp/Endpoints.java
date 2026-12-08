@@ -503,6 +503,9 @@ public class Endpoints
 			Token issued = Manager.of(Security.class).authenticate(data.asString("token"), false);
 			if( issued == null || !issued.isValid() )
 				throw new HttpException(400, Data.map().put("error", "invalid_grant").put("error_description", "Invalid or expired sign-in"));
+			// a token the platform issued to a client remembers the app it is handed to
+			if( Common.Issued.client(issued.value()) != null )
+				Common.Issued.app(issued.value(), data.asString("client"));
 
 			return Data.map()
 				.put("access_token", issued.value())
@@ -605,6 +608,8 @@ public class Endpoints
 				.put("redirect_uri", redirectUri)
 				.put("name", params.asString("name"))
 				.put("scopes", scopes)
+				// the apps the platform registers at boot, as the system, are its own: their sessions manage the keys of their user
+				.put("platform", user == User.SYSTEM)
 				.put("_time", System.currentTimeMillis()));
 			// the apps the platform registers at boot are not logged
 			if( user != User.SYSTEM )

@@ -701,7 +701,7 @@ public class Endpoints
 			if( user == null )
 			{
 				Common.Code.remove(code);
-				throw new HttpException(403, Data.map().put("error", "access_denied").put("error_description", "Tampered"));
+				throw new HttpException(400, Data.map().put("error", "access_denied").put("error_description", "Tampered"));
 			}
 			
 			Data info = Data.map()
